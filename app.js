@@ -1,0 +1,762 @@
+/* ===== Villa Ninita - Controle de Producao ===== */
+'use strict';
+
+const $ = id => document.getElementById(id);
+const CFG_KEY = 'vn_cfg', FILA_KEY = 'vn_fila', CACHE_KEY = 'vn_cache';
+let sb = null;
+const S = { papel:'encarregado', nome:'', colab:[], serv:[], loc:[], precos:[], modo:'equipe', sel:new Map() };
+
+/* ---------- utilitarios ---------- */
+const nf = (n,d=2) => (n==null||n===''||isNaN(n)) ? '-' :
+  Number(n).toLocaleString('pt-BR',{minimumFractionDigits:d,maximumFractionDigits:d});
+const money = n => (n==null||isNaN(n)) ? '-' :
+  Number(n).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const hojeISO = () => { const d=new Date(); d.setMinutes(d.getMinutes()-d.getTimezoneOffset());
+  return d.toISOString().slice(0,10); };
+const dmy = s => !s ? '-' : s.slice(8,10)+'/'+s.slice(5,7)+'/'+s.slice(0,4);
+const dow = s => ['dom','seg','ter','qua','qui','sex','sab'][new Date(s+'T12:00:00').getDay()];
+const esc = s => String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const eng = () => S.papel === 'engenharia';
+
+function toast(msg, erro){
+  document.querySelectorAll('.toast').forEach(t=>t.remove());
+  const t = document.createElement('div');
+  t.className = 'toast' + (erro ? ' e' : '');
+  t.textContent = msg; document.body.appendChild(t);
+  setTimeout(()=>t.remove(), erro ? 5200 : 2600);
+}
+function msgBox(id, texto, ok){
+  const b = $(id); if(!b) return;
+  b.innerHTML = texto ? `<div class="msg ${ok?'o':'e'}">${esc(texto)}</div>` : '';
+}
+function ratear(total, n){
+  if(!n) return [];
+  const base = Math.floor((total/n)*1000)/1000;
+  const a = Array(n).fill(base);
+  a[0] = Math.round((a[0] + (total - base*n))*1000)/1000;
+  return a;
+}
+
+
+/* ---------- fila offline ---------- */
+const novoUid = () => Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8);
+function fila(){ try { return JSON.parse(localStorage.getItem(FILA_KEY)||'[]'); } catch(e){ return []; } }
+function setFila(f){ localStorage.setItem(FILA_KEY, JSON.stringify(f)); atualizarBarra(); }
+function enfileirar(p){ const f = fila(); f.push(p); setFila(f); }
+
+function gravarCache(){
+  try { localStorage.setItem(CACHE_KEY, JSON.stringify({colab:S.colab, serv:S.serv, loc:S.loc, em:Date.now()})); }
+  catch(e){}
+}
+function lerCache(){ try { return JSON.parse(localStorage.getItem(CACHE_KEY)||'null'); } catch(e){ return null; } }
+
+function atualizarBarra(estado){
+  const b = $('barra-sync'); if(!b) return;
+  const n = fila().length, off = !navigator.onLine;
+  if(!n && !off){ b.classList.add('hide'); return; }
+  b.classList.remove('hide');
+  b.className = 'sync' + (off ? ' off' : '');
+  $('sync-txt').textContent =
+    estado === 'enviando' ? 'Enviando lançamentos guardados...' :
+    off ? (n ? 'Sem conexão - ' + n + ' lançamento(s) guardado(s) neste aparelho'
+             : 'Sem conexão - o que você lançar fica guardado e sobe sozinho depois') :
+    n + ' lançamento(s) aguardando envio';
+  $('sync-ja').classList.toggle('hide', off || !n || estado === 'enviando');
+}
+
+// envia um pacote; devolve {ok} | {rede:true} | {erro}
+async function enviarPacote(p){
+  if(!navigator.onLine || !sb) return {rede:true};
+  try {
+    let apId;
+    const ins = await sb.from('prod_apontamentos').insert(p.ap).select('id').single();
+    if(ins.error){
+      if(ins.error.code === '23505'){            // ja foi gravado num envio anterior
+        const r = await sb.from('prod_apontamentos').select('id').eq('uid_local', p.ap.uid_local).maybeSingle();
+        if(!r.data) return {erro: ins.error.message};
+        apId = r.data.id;
+      } else return {erro: ins.error.message};
+    } else apId = ins.data.id;
+    const { error } = await sb.from('prod_apontamento_itens')
+      .upsert(p.itens.map(i => ({...i, apontamento_id: apId})), {onConflict:'apontamento_id,colaborador_id'});
+    if(error) return {erro: error.message};
+    return {ok:true};
+  } catch(e){ return {rede:true}; }
+}
+
+let sincronizando = false;
+async function sincronizar(manual){
+  if(sincronizando) return;
+  const f = fila();
+  if(!f.length){ atualizarBarra(); if(manual) toast('Nada na fila'); return; }
+  if(!navigator.onLine || !sb){ atualizarBarra(); if(manual) toast('Ainda sem conexão', true); return; }
+  sincronizando = true; atualizarBarra('enviando');
+  const restam = []; let ok = 0, err = null;
+  for(const p of f){
+    const r = await enviarPacote(p);
+    if(r.ok) ok++;
+    else { if(r.erro) err = r.erro; restam.push(r.erro ? {...p, erro:r.erro} : p); }
+  }
+  sincronizando = false; setFila(restam);
+  if(ok) toast(ok + (ok===1 ? ' lançamento enviado' : ' lançamentos enviados'));
+  else if(err) toast('Nao enviado: ' + err, true);
+  else if(manual) toast('Ainda sem conexão', true);
+  carregarHoje();
+}
+
+/* ---------- configuracao e sessao ---------- */
+function getCfg(){
+  try { const s = JSON.parse(localStorage.getItem(CFG_KEY)||'null');
+        if(s && s.url && s.key) return s; } catch(e){}
+  const g = window.VN_CONFIG;                       // padrao do config.js
+  if(g && g.SUPABASE_URL && g.SUPABASE_CHAVE) return {url:g.SUPABASE_URL, key:g.SUPABASE_CHAVE};
+  return null;
+}
+// se a logo nao existir nesta hospedagem, mostra o selo VN
+(function(){ const i = document.getElementById('logo-img');
+  if(i) i.onerror = () => { i.remove(); const m = document.getElementById('logo-mark');
+    if(m) m.classList.remove('hide'); }; })();
+
+async function boot(){
+  const cfg = getCfg();
+  if(!cfg || !cfg.url || !cfg.key){ $('setup').classList.remove('hide'); return; }
+  try { sb = supabase.createClient(cfg.url, cfg.key); }
+  catch(e){ $('setup').classList.remove('hide'); msgBox('setup-msg','Dados inválidos: '+e.message); return; }
+  const { data } = await sb.auth.getSession();
+  if(data && data.session) await iniciarApp(); else $('login').classList.remove('hide');
+}
+
+$('cfg-salvar').onclick = () => {
+  const url = $('cfg-url').value.trim().replace(/\/+$/,''), key = $('cfg-key').value.trim();
+  if(!/^https:\/\/.+\.supabase\.co$/.test(url)) return msgBox('setup-msg','URL deve ser https://xxxx.supabase.co');
+  if(key.length < 20) return msgBox('setup-msg','Chave pública inválida');
+  localStorage.setItem(CFG_KEY, JSON.stringify({url,key}));
+  location.reload();
+};
+$('lg-reset').onclick = () => { localStorage.removeItem(CFG_KEY); location.reload(); };
+
+$('lg-entrar').onclick = async () => {
+  msgBox('login-msg','');
+  const email = $('lg-mail').value.trim(), password = $('lg-senha').value;
+  if(!email || !password) return msgBox('login-msg','Informe e-mail e senha');
+  $('lg-entrar').disabled = true;
+  const { error } = await sb.auth.signInWithPassword({email,password});
+  $('lg-entrar').disabled = false;
+  if(error) return msgBox('login-msg', error.message);
+  $('login').classList.add('hide'); await iniciarApp();
+};
+$('lg-criar').onclick = async () => {
+  msgBox('login-msg','');
+  const email = $('lg-mail').value.trim(), password = $('lg-senha').value;
+  if(!email || password.length < 6) return msgBox('login-msg','E-mail válido e senha com 6+ caracteres');
+  const { error } = await sb.auth.signUp({email,password});
+  if(error) return msgBox('login-msg', error.message);
+  msgBox('login-msg','Conta criada. Se a confirmação por e-mail estiver ativa, confirme e depois entre.', true);
+};
+$('btn-sair').onclick = async () => { await sb.auth.signOut(); location.reload(); };
+
+/* ---------- inicializacao ---------- */
+async function iniciarApp(){
+  $('app').classList.remove('hide');
+  const { data:u } = await sb.auth.getUser();
+  const uid = u && u.user ? u.user.id : null;
+  if(uid){
+    const { data:p } = await sb.from('prod_perfis').select('nome,papel').eq('id',uid).maybeSingle();
+    if(p){ S.papel = p.papel || 'encarregado'; S.nome = p.nome || ''; }
+  }
+  $('chip-papel').textContent = eng() ? 'Engenharia' : 'Encarregado';
+  document.querySelectorAll('.eng-only').forEach(e=>{ if(!eng()) e.classList.add('hide'); });
+
+  await carregarCadastros();
+  const h = hojeISO();
+  $('f-data').value = h; $('f-data').max = h;
+  $('hoje').textContent = dmy(h) + ' (' + dow(h) + ')';
+  $('p-mes').value = h.slice(0,7);
+  renderColab(); verificarData(); atualizarRateio();
+  atualizarBarra(); carregarHoje(); sincronizar();
+}
+
+async function carregarCadastros(){
+  let c=null,s=null,l=null;
+  try {
+    [c,s,l] = await Promise.all([
+      sb.from('prod_colaboradores').select('*').eq('ativo',true).order('categoria').order('nome'),
+      sb.from('prod_servicos').select('*').eq('ativo',true).order('codigo'),
+      sb.from('prod_locais').select('*').eq('ativo',true).order('ordem').order('nome')
+    ]);
+  } catch(e){ c = {error:{message:e.message}}; }
+  if(c && !c.error && c.data && c.data.length){
+    S.colab = c.data; S.serv = (s&&s.data)||[]; S.loc = (l&&l.data)||[];
+    gravarCache();
+  } else {
+    const cache = lerCache();
+    if(cache && cache.colab && cache.colab.length){
+      S.colab = cache.colab; S.serv = cache.serv||[]; S.loc = cache.loc||[];
+      toast('Sem conexão: usando os cadastros salvos neste aparelho');
+    } else if(c && c.error){
+      return toast('Erro ao carregar cadastros: '+c.error.message, true);
+    }
+  }
+  if(eng()){
+    try { const pr = await sb.from('prod_precos').select('*'); S.precos = pr.data||[]; } catch(e){}
+  }
+  const opt = (v,t) => `<option value="${v}">${esc(t)}</option>`;
+  $('f-servico').innerHTML = S.serv.map(x=>opt(x.id, x.codigo+' - '+x.nome)).join('');
+  $('f-local').innerHTML = '<option value="">Não informado</option>' + S.loc.map(x=>opt(x.id,x.nome)).join('');
+  $('p-servico').innerHTML = '<option value="">Todos</option>' + S.serv.map(x=>opt(x.id, x.codigo+' - '+x.nome)).join('');
+  $('a-servico').innerHTML = '<option value="">-</option>' + S.serv.map(x=>opt(x.id, x.codigo+' - '+x.nome)).join('');
+  $('a-local').innerHTML = '<option value="">-</option>' + S.loc.map(x=>opt(x.id,x.nome)).join('');
+  servicoAtualInfo();
+}
+const servicoSel = () => S.serv.find(x=>String(x.id)===$('f-servico').value);
+function servicoAtualInfo(){
+  const s = servicoSel();
+  $('h-servico').textContent = s ? [s.material, s.meta_dia?('meta '+nf(s.meta_dia)+' '+s.unidade+'/dia'):null]
+    .filter(Boolean).join(' | ') : '';
+  $('un-total').textContent = s ? '('+s.unidade+')' : '';
+  atualizarRateio();
+}
+$('f-servico').onchange = servicoAtualInfo;
+
+/* ---------- navegacao ---------- */
+document.querySelectorAll('nav button').forEach(b=>{
+  b.onclick = () => {
+    document.querySelectorAll('nav button').forEach(x=>x.classList.remove('on'));
+    b.classList.add('on');
+    document.querySelectorAll('.view').forEach(v=>v.classList.remove('on'));
+    $('view-'+b.dataset.view).classList.add('on');
+    window.scrollTo(0,0);
+    if(b.dataset.view==='producao') carregarProducao();
+    if(b.dataset.view==='prod_atividades') carregarAtividades();
+    if(b.dataset.view==='cadastros') renderCadastros();
+  };
+});
+document.querySelectorAll('#c-abas button').forEach(b=>{
+  b.onclick = () => {
+    document.querySelectorAll('#c-abas button').forEach(x=>x.classList.remove('on'));
+    b.classList.add('on');
+    ['colab','serv','loc'].forEach(k=>$('c-'+k).classList.toggle('hide', k!==b.dataset.aba));
+  };
+});
+
+/* ---------- LANCAR ---------- */
+function verificarData(){
+  const v = $('f-data').value, e = $('e-data');
+  if(v && new Date(v+'T12:00:00').getDay()===0){
+    e.textContent = 'A obra não trabalha aos domingos. Escolha outra data.';
+    e.classList.remove('hide'); return false;
+  }
+  e.classList.add('hide'); return !!v;
+}
+$('f-data').onchange = () => { verificarData(); carregarHoje(); };
+
+document.querySelectorAll('#f-modo button').forEach(b=>{
+  b.onclick = () => {
+    document.querySelectorAll('#f-modo button').forEach(x=>x.classList.remove('on'));
+    b.classList.add('on'); S.modo = b.dataset.modo;
+    $('box-total').classList.toggle('hide', S.modo==='individual');
+    renderColab(); atualizarRateio();
+  };
+});
+
+function colabVisiveis(){
+  const q = $('f-busca').value.trim().toLowerCase(), f = $('f-filtro').value;
+  return S.colab.filter(c =>
+    (!f || c.categoria===f) &&
+    (!q || c.nome.toLowerCase().includes(q) || String(c.matricula).includes(q)));
+}
+function renderColab(){
+  const lista = colabVisiveis();
+  if(!lista.length){ $('lista-colab').innerHTML = '<div class="empty">Nenhum colaborador encontrado.</div>'; return; }
+  $('lista-colab').innerHTML = lista.map(c=>{
+    const on = S.sel.has(c.id), it = S.sel.get(c.id) || {};
+    const tag = c.categoria==='Profissional' ? '<span class="tag p">Prof</span>' : '<span class="tag s">Serv</span>';
+    const qtd = (S.modo==='individual' && on)
+      ? `<div class="qt"><input type="number" step="0.001" min="0" inputmode="decimal"
+           data-q="${c.id}" value="${it.quantidade??''}" placeholder="qtd"></div>` : '';
+    return `<label class="pk ${on?'on':''}">
+      <input type="checkbox" data-c="${c.id}" ${on?'checked':''}>
+      <div class="who"><b>${esc(c.nome)}</b><small>${c.matricula} | ${esc(c.funcao||c.categoria)}</small></div>
+      ${qtd}${tag}</label>`;
+  }).join('');
+  $('lista-colab').querySelectorAll('[data-c]').forEach(cb=>{
+    cb.onchange = () => {
+      const id = Number(cb.dataset.c);
+      if(cb.checked) S.sel.set(id, S.sel.get(id) || {quantidade:''}); else S.sel.delete(id);
+      renderColab(); atualizarRateio();
+    };
+  });
+  $('lista-colab').querySelectorAll('[data-q]').forEach(inp=>{
+    inp.oninput = () => {
+      const id = Number(inp.dataset.q);
+      S.sel.set(id, {quantidade: inp.value});
+      atualizarRateio();
+    };
+  });
+  $('cont-sel').textContent = S.sel.size + (S.sel.size===1?' selecionado':' selecionados');
+}
+$('f-busca').oninput = renderColab;
+$('f-filtro').onchange = renderColab;
+$('b-todos').onclick = () => { colabVisiveis().forEach(c=>{ if(!S.sel.has(c.id)) S.sel.set(c.id,{quantidade:''}); });
+  renderColab(); atualizarRateio(); };
+$('b-limpar').onclick = () => { S.sel.clear(); renderColab(); atualizarRateio(); };
+
+function atualizarRateio(){
+  const box = $('box-rateio'), s = servicoSel(), n = S.sel.size;
+  if(S.modo==='individual'){
+    let t = 0; S.sel.forEach(v=>t += Number(v.quantidade||0));
+    box.classList.toggle('hide', !n);
+    box.innerHTML = `Total informado: <b>${nf(t,3)} ${s?s.unidade:''}</b> em ${n} colaborador(es).`;
+    return;
+  }
+  const total = Number($('f-total').value||0);
+  if(!n || !total){ box.classList.add('hide'); return; }
+  const q = ratear(total, n);
+  const meta = s && s.meta_dia ? Number(s.meta_dia) : null;
+  const med = total/n;
+  const aviso = meta ? ` Meta: ${nf(meta)} ${s.unidade}/dia (${med>=meta?'atingida':'abaixo em '+nf(meta-med)+' '+s.unidade}).` : '';
+  box.classList.remove('hide');
+  box.innerHTML = `Rateio igual: <b>${nf(q[0],3)} ${s?s.unidade:''}</b> para cada um dos ${n}`
+    + (q[1]!==undefined && q[0]!==q[1] ? ` (o 1º fica com ${nf(q[0],3)} e os demais com ${nf(q[1],3)} para fechar o total)` : '')
+    + '.' + aviso;
+}
+$('f-total').oninput = atualizarRateio;
+
+$('b-salvar').onclick = async () => {
+  msgBox('lanc-msg','');
+  if(!verificarData()) return toast('Verifique a data', true);
+  const s = servicoSel();
+  if(!s) return toast('Escolha o serviço', true);
+  if(!S.sel.size) return toast('Selecione quem executou', true);
+  const horas = Number($('f-horas').value||0);
+  let total = 0, itens = [];
+  if(S.modo==='equipe'){
+    total = Number($('f-total').value||0);
+    if(total<=0) return toast('Informe a quantidade total', true);
+    const ids = [...S.sel.keys()], q = ratear(total, ids.length);
+    itens = ids.map((id,i)=>({colaborador_id:id, quantidade:q[i], horas}));
+  } else {
+    S.sel.forEach((v,id)=>{ const q = Number(v.quantidade||0); total += q;
+      itens.push({colaborador_id:id, quantidade:q, horas}); });
+    if(total<=0) return toast('Informe a quantidade de cada um', true);
+  }
+  const loc = S.loc.find(x=>String(x.id)===$('f-local').value);
+  const pacote = {
+    ap: { uid_local: novoUid(), data: $('f-data').value, servico_id: s.id,
+          local_id: $('f-local').value ? Number($('f-local').value) : null,
+          modo: S.modo, quantidade_total: Math.round(total*1000)/1000,
+          observacao: $('f-obs').value.trim() || null },
+    itens,
+    resumo: { servico: s.codigo+' - '+s.nome, unidade: s.unidade, local: loc?loc.nome:null,
+              total: Math.round(total*1000)/1000, n: itens.length, data: $('f-data').value }
+  };
+  $('b-salvar').disabled = true;
+  const r = await enviarPacote(pacote);
+  $('b-salvar').disabled = false;
+  if(r.erro) return toast('Erro: '+r.erro, true);
+  if(r.rede){
+    enfileirar(pacote);
+    toast('Sem conexão: guardado no aparelho, sobe sozinho quando a internet voltar');
+  } else {
+    toast('Lançamento salvo: '+nf(total,3)+' '+s.unidade+' / '+itens.length+' colaborador(es)');
+  }
+  S.sel.clear(); $('f-total').value=''; $('f-obs').value='';
+  renderColab(); atualizarRateio(); carregarHoje();
+};
+
+async function carregarHoje(){
+  const d = $('f-data').value || hojeISO();
+  const box = $('hoje-lista');
+  // 1. o que ainda esta guardado neste aparelho
+  const pend = fila().filter(p => p.ap.data === d);
+  let html = pend.map((p,idx)=>`<div class="act pend">
+      <span class="st">${p.erro?'Nao enviado':'Aguardando envio'}</span>
+      <h4>${esc(p.resumo.servico)}</h4>
+      <div class="sub">${esc(p.resumo.local||'Local não informado')} | ${p.resumo.n} colaborador(es) | ${p.ap.modo==='equipe'?'rateio igual':'individual'}</div>
+      <div class="row"><div><i>Total</i>${nf(p.resumo.total,3)} ${esc(p.resumo.unidade)}</div>
+        <div><i>Por pessoa</i>${nf(p.resumo.total/p.resumo.n,3)} ${esc(p.resumo.unidade)}</div></div>
+      ${p.erro?`<div class="sub" style="margin:8px 0 0;color:var(--warn)">Recusado: ${esc(p.erro)}</div>`:''}
+      <div class="acts-b"><button class="btn sec sm" data-descarta="${idx}">Descartar</button></div>
+    </div>`).join('');
+
+  // 2. o que ja esta no banco
+  let data=null, error=null;
+  try { const r = await sb.from('vw_prod_producao').select('*').eq('data',d).order('apontamento_id');
+        data=r.data; error=r.error; }
+  catch(e){ error={message:'Sem conexão: mostrando apenas o que está guardado neste aparelho'}; }
+
+  if(error){
+    box.innerHTML = html + `<div class="empty">${esc(error.message)}</div>`;
+  } else if(!data || !data.length){
+    box.innerHTML = html + (html ? '' : '<div class="empty">Nenhum lançamento em '+dmy(d)+'.</div>');
+  } else {
+    const grupos = {};
+    data.forEach(r=>{ (grupos[r.apontamento_id] = grupos[r.apontamento_id] || {r, itens:[]}).itens.push(r); });
+    html += Object.values(grupos).map(g=>{
+      const t = g.itens.reduce((a,b)=>a+Number(b.quantidade),0);
+      return `<div class="act">
+        <h4>${esc(g.r.servico_codigo)} - ${esc(g.r.servico)}</h4>
+        <div class="sub">${esc(g.r.local||'Local não informado')} | ${g.itens.length} colaborador(es) | ${g.r.modo==='equipe'?'rateio igual':'individual'}</div>
+        <div class="row"><div><i>Total</i>${nf(t,3)} ${esc(g.r.unidade)}</div>
+          <div><i>Por pessoa</i>${nf(t/g.itens.length,3)} ${esc(g.r.unidade)}</div>
+          <div><i>Horas</i>${nf(g.r.horas)} h</div></div>
+        ${g.r.observacao?`<div class="sub" style="margin:8px 0 0">Obs.: ${esc(g.r.observacao)}</div>`:''}
+        <div class="acts-b"><button class="btn sec sm" data-del="${g.r.apontamento_id}">Excluir</button></div>
+      </div>`;
+    }).join('');
+    box.innerHTML = html;
+  }
+
+  box.querySelectorAll('[data-descarta]').forEach(b=>{
+    b.onclick = () => {
+      if(!confirm('Descartar este lançamento guardado? Ele não sera enviado.')) return;
+      const alvo = pend[Number(b.dataset.descarta)];
+      setFila(fila().filter(x => x.ap.uid_local !== alvo.ap.uid_local));
+      toast('Lançamento descartado'); carregarHoje();
+    };
+  });
+  box.querySelectorAll('[data-del]').forEach(b=>{
+    b.onclick = async () => {
+      if(!confirm('Excluir este lançamento?')) return;
+      const { error } = await sb.from('prod_apontamentos').delete().eq('id', Number(b.dataset.del));
+      if(error) return toast('Não foi possível excluir: '+error.message, true);
+      toast('Lançamento excluído'); carregarHoje();
+    };
+  });
+}
+
+/* ---------- PRODUCAO ---------- */
+let PROD = [];
+function periodo(){
+  const m = $('p-mes').value || hojeISO().slice(0,7);
+  const [y,mm] = m.split('-').map(Number);
+  const fim = new Date(y, mm, 0);
+  return { ini: m+'-01', fim: m+'-'+String(fim.getDate()).padStart(2,'0'), rot:m };
+}
+async function carregarProducao(){
+  const p = periodo();
+  let q = sb.from('vw_prod_valores').select('*').gte('data',p.ini).lte('data',p.fim)
+            .order('data').order('colaborador');
+  if($('p-servico').value) q = q.eq('servico_id', Number($('p-servico').value));
+  if($('p-cat').value) q = q.eq('categoria', $('p-cat').value);
+  let data=null, error=null;
+  try { const r = await q; data=r.data; error=r.error; }
+  catch(e){ error = {message:'Sem conexão. A consulta de produção precisa de internet.'}; }
+  if(error){ $('p-kpis').innerHTML=''; $('p-serv').innerHTML=''; $('p-lanc').innerHTML='';
+    $('p-colab').innerHTML = `<div class="empty">${esc(error.message)}</div>`; return; }
+  PROD = data||[];
+  renderKpis(); renderPorColab(); renderPorServico(); renderLanc();
+}
+$('p-buscar').onclick = carregarProducao;
+$('p-mes').onchange = carregarProducao;
+$('p-servico').onchange = carregarProducao;
+$('p-cat').onchange = carregarProducao;
+$('p-imprimir').onclick = () => window.print();
+
+function renderKpis(){
+  const dias = new Set(PROD.map(r=>r.data)).size;
+  const pessoas = new Set(PROD.map(r=>r.colaborador_id)).size;
+  const hh = PROD.reduce((a,b)=>a+Number(b.horas||0),0);
+  const val = PROD.reduce((a,b)=>a+Number(b.valor||0),0);
+  let k = `<div class="kpi"><span>Dias com produção</span><b>${dias}</b></div>
+    <div class="kpi"><span>Colaboradores</span><b>${pessoas}</b></div>
+    <div class="kpi"><span>Horas apontadas</span><b>${nf(hh,1)}</b><small>HH no período</small></div>`;
+  k += eng()
+    ? `<div class="kpi ac"><span>Valor do período</span><b>${money(val)}</b><small>produção x preço unit.</small></div>`
+    : `<div class="kpi"><span>Lançamentos</span><b>${PROD.length}</b></div>`;
+  $('p-kpis').innerHTML = k;
+}
+function renderPorColab(){
+  if(!PROD.length) return $('p-colab').innerHTML = '<div class="empty">Sem produção no período.</div>';
+  const m = new Map();
+  PROD.forEach(r=>{
+    const k = r.colaborador_id;
+    if(!m.has(k)) m.set(k,{nome:r.colaborador, mat:r.matricula, cat:r.categoria, fun:r.funcao,
+      dias:new Set(), hh:0, val:0, serv:new Map()});
+    const o = m.get(k);
+    o.dias.add(r.data); o.hh += Number(r.horas||0); o.val += Number(r.valor||0);
+    const sk = r.servico_codigo;
+    if(!o.serv.has(sk)) o.serv.set(sk,{q:0, un:r.unidade});
+    o.serv.get(sk).q += Number(r.quantidade||0);
+  });
+  const linhas = [...m.values()].sort((a,b)=>b.val-a.val || a.nome.localeCompare(b.nome));
+  const tv = eng();
+  $('p-colab').innerHTML = `<div class="tw"><table><thead><tr>
+    <th>Matrícula</th><th>Colaborador</th><th>Função</th><th class="n">Dias</th>
+    <th class="n">HH</th><th>Produção</th>${tv?'<th class="n">Valor</th>':''}</tr></thead><tbody>
+    ${linhas.map(o=>`<tr>
+      <td>${esc(o.mat)}</td><td>${esc(o.nome)}</td><td>${esc(o.fun||o.cat)}</td>
+      <td class="n">${o.dias.size}</td><td class="n">${nf(o.hh,1)}</td>
+      <td>${[...o.serv].map(([c,v])=>c+': '+nf(v.q,2)+' '+v.un).join(' | ')}</td>
+      ${tv?`<td class="n val">${money(o.val)}</td>`:''}</tr>`).join('')}
+    </tbody>${tv?`<tfoot><tr><td colspan="6">TOTAL</td>
+      <td class="n">${money(linhas.reduce((a,b)=>a+b.val,0))}</td></tr></tfoot>`:''}
+    </table></div>`;
+}
+function renderPorServico(){
+  if(!PROD.length) return $('p-serv').innerHTML = '';
+  const m = new Map();
+  PROD.forEach(r=>{
+    const k = r.servico_codigo;
+    if(!m.has(k)) m.set(k,{nome:r.servico, un:r.unidade, meta:r.meta_dia, q:0, hh:0, val:0, dias:new Set()});
+    const o = m.get(k);
+    o.q += Number(r.quantidade||0); o.hh += Number(r.horas||0);
+    o.val += Number(r.valor||0); o.dias.add(r.data);
+  });
+  const tv = eng();
+  $('p-serv').innerHTML = `<div class="tw"><table><thead><tr>
+    <th>Código</th><th>Serviço</th><th class="n">Quantidade</th><th>Un.</th>
+    <th class="n">HH</th><th class="n">un/HH</th><th class="n">Meta/dia</th>${tv?'<th class="n">Valor</th>':''}
+    </tr></thead><tbody>
+    ${[...m].map(([c,o])=>{
+      const prod = o.hh ? o.q/o.hh : null;
+      return `<tr><td>${esc(c)}</td><td>${esc(o.nome)}</td>
+        <td class="n">${nf(o.q,2)}</td><td>${esc(o.un)}</td>
+        <td class="n">${nf(o.hh,1)}</td><td class="n">${nf(prod,3)}</td>
+        <td class="n">${nf(o.meta)}</td>${tv?`<td class="n val">${money(o.val)}</td>`:''}</tr>`;
+    }).join('')}</tbody></table></div>`;
+}
+function renderLanc(){
+  if(!PROD.length) return $('p-lanc').innerHTML = '';
+  const tv = eng();
+  $('p-lanc').innerHTML = `<div class="tw"><table><thead><tr>
+    <th>Data</th><th>Dia</th><th>Colaborador</th><th>Serviço</th><th>Local</th>
+    <th class="n">Qtd</th><th>Un.</th><th class="n">HH</th>${tv?'<th class="n">Valor</th>':''}
+    </tr></thead><tbody>
+    ${PROD.map(r=>`<tr><td>${dmy(r.data)}</td><td>${dow(r.data)}</td>
+      <td>${esc(r.colaborador)}</td><td>${esc(r.servico_codigo)}</td><td>${esc(r.local||'-')}</td>
+      <td class="n">${nf(r.quantidade,3)}</td><td>${esc(r.unidade)}</td><td class="n">${nf(r.horas,1)}</td>
+      ${tv?`<td class="n val">${money(r.valor)}</td>`:''}</tr>`).join('')}
+    </tbody></table></div>`;
+}
+$('p-csv').onclick = () => {
+  if(!PROD.length) return toast('Nada para exportar', true);
+  const tv = eng();
+  const cab = ['Data','Dia','Matrícula','Colaborador','Categoria','Função','Código','Serviço',
+    'Local','Quantidade','Unidade','Horas'].concat(tv?['Preço unitário','Valor']:[]);
+  const linhas = PROD.map(r=>[r.data, dow(r.data), r.matricula, r.colaborador, r.categoria,
+    r.funcao||'', r.servico_codigo, r.servico, r.local||'', String(r.quantidade).replace('.',','),
+    r.unidade, String(r.horas).replace('.',',')]
+    .concat(tv?[String(r.preco_unitario??'').replace('.',','), String(r.valor??'').replace('.',',')]:[]));
+  const csv = '﻿' + [cab, ...linhas].map(l=>l.map(c=>`"${String(c??'').replace(/"/g,'""')}"`).join(';')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+  a.download = 'producao_villa_ninita_'+periodo().rot+'.csv'; a.click();
+  toast('CSV gerado');
+};
+
+/* ---------- ATIVIDADES ---------- */
+let ATIV = [];
+async function carregarAtividades(){
+  let data=null, error=null;
+  try { const r = await sb.from('prod_atividades').select('*')
+          .order('status').order('data_inicio',{ascending:false, nullsFirst:false});
+        data=r.data; error=r.error; }
+  catch(e){ error = {message:'Sem conexão. A lista de atividades precisa de internet.'}; }
+  if(error) return $('a-lista').innerHTML = `<div class="empty">${esc(error.message)}</div>`;
+  ATIV = data||[]; renderAtividades();
+}
+$('a-filtro').onchange = renderAtividades;
+function renderAtividades(){
+  const f = $('a-filtro').value;
+  const lista = ATIV.filter(a=>!f || a.status===f);
+  if(!lista.length) return $('a-lista').innerHTML = '<div class="empty">Nenhuma atividade cadastrada.</div>';
+  const cls = s => s==='Em andamento'?'s-and' : s==='Concluída'?'s-con' : s==='Paralisada'?'s-par' : '';
+  const dias = a => {
+    if(!a.data_inicio) return '-';
+    const fim = a.data_fim_real ? new Date(a.data_fim_real+'T12:00:00') : new Date();
+    const d = Math.floor((fim - new Date(a.data_inicio+'T12:00:00'))/86400000) + 1;
+    return d > 0 ? d + (a.data_fim_real?' dias':' dias em curso') : '-';
+  };
+  $('a-lista').innerHTML = lista.map(a=>{
+    const s = S.serv.find(x=>x.id===a.servico_id), l = S.loc.find(x=>x.id===a.local_id);
+    return `<div class="act ${cls(a.status)}">
+      <span class="st">${esc(a.status)}</span>
+      <h4>${esc(a.titulo)}</h4>
+      <div class="sub">${esc(l?l.nome:'Local não informado')}${s?' | '+esc(s.codigo):''}${a.responsavel?' | '+esc(a.responsavel):''}</div>
+      <div class="row">
+        <div><i>Início</i>${dmy(a.data_inicio)}</div>
+        <div><i>Fim previsto</i>${dmy(a.data_fim_prevista)}</div>
+        <div><i>Fim real</i>${dmy(a.data_fim_real)}</div>
+        <div><i>Duração</i>${dias(a)}</div>
+        ${a.quantidade_prevista?`<div><i>Qtd. prevista</i>${nf(a.quantidade_prevista,2)} ${s?esc(s.unidade):''}</div>`:''}
+      </div>
+      ${a.observacao?`<div class="sub" style="margin:9px 0 0">${esc(a.observacao)}</div>`:''}
+      ${eng()?`<div class="acts-b">
+        <button class="btn sec sm" data-ed="${a.id}">Editar</button>
+        <button class="btn sec sm" data-ex="${a.id}">Excluir</button></div>`:''}
+    </div>`;
+  }).join('');
+  $('a-lista').querySelectorAll('[data-ed]').forEach(b=>b.onclick=()=>abrirAtiv(Number(b.dataset.ed)));
+  $('a-lista').querySelectorAll('[data-ex]').forEach(b=>b.onclick=async()=>{
+    if(!confirm('Excluir esta atividade?')) return;
+    const { error } = await sb.from('prod_atividades').delete().eq('id',Number(b.dataset.ex));
+    if(error) return toast(error.message, true);
+    toast('Atividade excluída'); carregarAtividades();
+  });
+}
+function abrirAtiv(id){
+  const a = ATIV.find(x=>x.id===id) || {};
+  $('a-form-tit').textContent = id ? 'Editar atividade' : 'Nova atividade';
+  $('a-id').value = a.id||''; $('a-titulo').value = a.titulo||'';
+  $('a-servico').value = a.servico_id||''; $('a-local').value = a.local_id||'';
+  $('a-ini').value = a.data_inicio||''; $('a-fimp').value = a.data_fim_prevista||'';
+  $('a-fimr').value = a.data_fim_real||''; $('a-status').value = a.status||'Não iniciada';
+  $('a-resp').value = a.responsavel||''; $('a-qtd').value = a.quantidade_prevista||'';
+  $('a-obs').value = a.observacao||'';
+  $('a-form').classList.remove('hide'); $('a-form').scrollIntoView({behavior:'smooth'});
+}
+$('a-nova').onclick = () => abrirAtiv(null);
+$('a-cancelar').onclick = () => $('a-form').classList.add('hide');
+$('a-salvar').onclick = async () => {
+  const t = $('a-titulo').value.trim();
+  if(!t) return toast('Informe o título', true);
+  const reg = { titulo:t,
+    servico_id: $('a-servico').value?Number($('a-servico').value):null,
+    local_id: $('a-local').value?Number($('a-local').value):null,
+    data_inicio: $('a-ini').value||null, data_fim_prevista: $('a-fimp').value||null,
+    data_fim_real: $('a-fimr').value||null, status: $('a-status').value,
+    responsavel: $('a-resp').value.trim()||null,
+    quantidade_prevista: $('a-qtd').value?Number($('a-qtd').value):null,
+    observacao: $('a-obs').value.trim()||null };
+  const id = $('a-id').value;
+  const { error } = id ? await sb.from('prod_atividades').update(reg).eq('id',Number(id))
+                       : await sb.from('prod_atividades').insert(reg);
+  if(error) return toast(error.message, true);
+  toast('Atividade salva'); $('a-form').classList.add('hide'); carregarAtividades();
+};
+
+/* ---------- CADASTROS ---------- */
+function renderCadastros(){ tabColab(); tabServ(); tabLoc(); }
+const inp = (t,k,v,extra='') => `<input type="${t}" data-k="${k}" value="${v??''}" ${extra}>`;
+
+function tabColab(){
+  const e = eng();
+  $('cc-tab').innerHTML = `<div class="tw"><table><thead><tr>
+    <th>Matrícula</th><th>Nome</th><th>Categoria</th><th>Função</th><th>Equipe</th>
+    <th>Encarregado</th>${e?'<th></th>':''}</tr></thead><tbody>
+    ${S.colab.map(c=>`<tr data-id="${c.id}">
+      <td>${e?inp('text','matricula',esc(c.matricula),'style="max-width:88px"'):esc(c.matricula)}</td>
+      <td>${e?inp('text','nome',esc(c.nome)):esc(c.nome)}</td>
+      <td>${e?`<select data-k="categoria">
+        <option ${c.categoria==='Profissional'?'selected':''}>Profissional</option>
+        <option ${c.categoria==='Servente'?'selected':''}>Servente</option></select>`:esc(c.categoria)}</td>
+      <td>${e?inp('text','funcao',esc(c.funcao)):esc(c.funcao||'-')}</td>
+      <td>${e?inp('text','equipe',esc(c.equipe),'style="max-width:92px"'):esc(c.equipe||'-')}</td>
+      <td>${e?inp('text','encarregado',esc(c.encarregado)):esc(c.encarregado||'-')}</td>
+      ${e?'<td><button class="btn sm" data-sv="1">Salvar</button></td>':''}</tr>`).join('')}
+    </tbody></table></div>`;
+  if(e) ligarSalvar('cc-tab','prod_colaboradores', carregarCadastros);
+}
+function tabServ(){
+  const e = eng();
+  const pv = (sid,cat) => { const p = S.precos.find(x=>x.servico_id===sid && x.categoria===cat);
+    return p ? p.valor : 0; };
+  $('cs-tab').innerHTML = `<div class="tw"><table><thead><tr>
+    <th>Código</th><th>Serviço</th><th>Material / equipamento</th><th>Un.</th><th class="n">Meta/dia</th>
+    ${e?'<th class="n">R$ profissional</th><th class="n">R$ servente</th><th></th>':''}
+    </tr></thead><tbody>
+    ${S.serv.map(s=>`<tr data-id="${s.id}">
+      <td>${e?inp('text','codigo',esc(s.codigo),'style="max-width:78px"'):esc(s.codigo)}</td>
+      <td>${e?inp('text','nome',esc(s.nome)):esc(s.nome)}</td>
+      <td>${e?inp('text','material',esc(s.material)):esc(s.material||'-')}</td>
+      <td>${e?inp('text','unidade',esc(s.unidade),'style="max-width:56px"'):esc(s.unidade)}</td>
+      <td class="n">${e?inp('number','meta_dia',s.meta_dia,'step="0.01"'):nf(s.meta_dia)}</td>
+      ${e?`<td class="n">${inp('number','preco_Profissional',pv(s.id,'Profissional'),'step="0.0001"')}</td>
+          <td class="n">${inp('number','preco_Servente',pv(s.id,'Servente'),'step="0.0001"')}</td>
+          <td><button class="btn sm" data-sv="1">Salvar</button></td>`:''}
+      </tr>`).join('')}
+    </tbody></table></div>
+    ${e?'<div class="fld"><div class="hint">Preço unitário por unidade do serviço. Deixe 0 em quem não recebe por produção.</div></div>':''}`;
+  if(e) ligarSalvarServ();
+}
+function tabLoc(){
+  const e = eng();
+  $('cl-tab').innerHTML = `<div class="tw"><table><thead><tr>
+    <th>Local / frente</th><th>Torre</th><th>Pavimento</th><th class="n">Ordem</th>${e?'<th></th>':''}
+    </tr></thead><tbody>
+    ${S.loc.map(l=>`<tr data-id="${l.id}">
+      <td>${e?inp('text','nome',esc(l.nome)):esc(l.nome)}</td>
+      <td>${e?inp('text','torre',esc(l.torre),'style="max-width:68px"'):esc(l.torre||'-')}</td>
+      <td>${e?inp('text','pavimento',esc(l.pavimento),'style="max-width:88px"'):esc(l.pavimento||'-')}</td>
+      <td class="n">${e?inp('number','ordem',l.ordem):l.ordem}</td>
+      ${e?'<td><button class="btn sm" data-sv="1">Salvar</button></td>':''}</tr>`).join('')}
+    </tbody></table></div>`;
+  if(e) ligarSalvar('cl-tab','prod_locais', carregarCadastros);
+}
+function lerLinha(tr){
+  const o = {};
+  tr.querySelectorAll('[data-k]').forEach(i=>{
+    const k = i.dataset.k; let v = i.value;
+    if(i.type==='number') v = v===''?null:Number(v);
+    else v = (v||'').trim() || null;
+    o[k] = v;
+  });
+  return o;
+}
+function ligarSalvar(boxId, tabela, depois){
+  $(boxId).querySelectorAll('[data-sv]').forEach(b=>{
+    b.onclick = async () => {
+      const tr = b.closest('tr'), reg = lerLinha(tr);
+      b.disabled = true;
+      const { error } = await sb.from(tabela).update(reg).eq('id', Number(tr.dataset.id));
+      b.disabled = false;
+      if(error) return toast(error.message, true);
+      toast('Salvo'); if(depois) await depois();
+    };
+  });
+}
+function ligarSalvarServ(){
+  $('cs-tab').querySelectorAll('[data-sv]').forEach(b=>{
+    b.onclick = async () => {
+      const tr = b.closest('tr'), id = Number(tr.dataset.id), tudo = lerLinha(tr);
+      const precos = [
+        {servico_id:id, categoria:'Profissional', valor: Number(tudo.preco_Profissional||0)},
+        {servico_id:id, categoria:'Servente',     valor: Number(tudo.preco_Servente||0)}];
+      delete tudo.preco_Profissional; delete tudo.preco_Servente;
+      b.disabled = true;
+      const r1 = await sb.from('prod_servicos').update(tudo).eq('id',id);
+      const r2 = await sb.from('prod_precos').upsert(precos, {onConflict:'servico_id,categoria'});
+      b.disabled = false;
+      const err = r1.error || r2.error;
+      if(err) return toast(err.message, true);
+      toast('Serviço e preços salvos'); await carregarCadastros(); tabServ();
+    };
+  });
+}
+async function novoRegistro(tabela, reg, depois){
+  const { error } = await sb.from(tabela).insert(reg);
+  if(error) return toast(error.message, true);
+  toast('Adicionado'); await carregarCadastros(); depois();
+}
+$('cc-novo').onclick = () => {
+  const mat = prompt('Matrícula do novo colaborador:'); if(!mat) return;
+  const nome = prompt('Nome completo:'); if(!nome) return;
+  const cat = confirm('É profissional? (OK = profissional, Cancelar = servente)') ? 'Profissional' : 'Servente';
+  novoRegistro('prod_colaboradores', {matricula:mat.trim(), nome:nome.trim().toUpperCase(),
+    categoria:cat, funcao: cat==='Profissional'?'Pedreiro':'Servente Geral'}, tabColab);
+};
+$('cs-novo').onclick = () => {
+  const cod = prompt('Código do serviço (ex.: REV-03):'); if(!cod) return;
+  const nome = prompt('Nome do serviço:'); if(!nome) return;
+  const un = prompt('Unidade (m, m², m³, kg, h):'); if(!un) return;
+  novoRegistro('prod_servicos', {codigo:cod.trim().toUpperCase(), nome:nome.trim(), unidade:un.trim()}, tabServ);
+};
+$('cl-novo').onclick = () => {
+  const nome = prompt('Nome do local / frente:'); if(!nome) return;
+  novoRegistro('prod_locais', {nome:nome.trim(), ordem:50}, tabLoc);
+};
+
+/* ---------- conexao e instalacao ---------- */
+$('sync-ja').onclick = () => sincronizar(true);
+window.addEventListener('online',  () => { atualizarBarra(); sincronizar(); });
+window.addEventListener('offline', () => atualizarBarra());
+setInterval(() => { if(navigator.onLine && fila().length) sincronizar(); }, 60000);
+document.addEventListener('visibilitychange', () => {
+  if(!document.hidden && navigator.onLine && fila().length) sincronizar();
+});
+if('serviceWorker' in navigator){
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(()=>{}));
+}
+
+boot();

@@ -2,171 +2,226 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Villa Ninita — Acompanhamento de Serviços</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0E4C45">
+<title>Villa Ninita - Controle de produção</title>
 <link rel="icon" href="assets/img/icone.png">
-<!-- versão fixada: atualizar só de propósito, depois de testar -->
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/css/estilo.css">
+<link rel="manifest" href="manifest.json">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="stylesheet" href="styles.css">
 </head>
 <body>
 
-<header class="carimbo">
-  <div class="carimbo__id">
-    <img class="carimbo__logo" src="assets/img/logo.png" alt="Villa Ninita — Poço da Panela">
-    <div>
-      <h1>Acompanhamento de serviços</h1>
-      <div class="obra"><input id="nomeObra" placeholder="trecho / torre em foco" maxlength="46"></div>
+<!-- ============ configuracao (1a vez) ============ -->
+<div id="setup" class="gate hide">
+  <div class="box">
+    <h1>Conectar ao banco</h1>
+    <p>Informe os dados do seu projeto Supabase. Ficam salvos neste aparelho.</p>
+    <div id="setup-msg"></div>
+    <div class="fld"><label>URL do projeto</label>
+      <input id="cfg-url" placeholder="https://xxxx.supabase.co" autocapitalize="off" spellcheck="false"></div>
+    <div class="fld"><label>Chave pública (anon / publishable)</label>
+      <input id="cfg-key" placeholder="sb_publishable_... ou eyJhbGci..." autocapitalize="off" spellcheck="false">
+      <div class="hint">Settings &gt; API Keys no painel do Supabase.</div></div>
+    <button class="btn" id="cfg-salvar">Conectar</button>
+  </div>
+</div>
+
+<!-- ============ login ============ -->
+<div id="login" class="gate hide">
+  <div class="box">
+    <h1>Villa Ninita</h1>
+    <p>Controle de produção da obra</p>
+    <div id="login-msg"></div>
+    <div class="fld"><label>E-mail</label>
+      <input id="lg-mail" type="email" autocomplete="username" autocapitalize="off"></div>
+    <div class="fld"><label>Senha</label>
+      <input id="lg-senha" type="password" autocomplete="current-password"></div>
+    <button class="btn" id="lg-entrar">Entrar</button>
+    <div class="btn-row" style="margin-top:10px">
+      <button class="btn sec" id="lg-criar">Criar conta</button>
+      <button class="btn sec sm" id="lg-reset" style="flex:none">Trocar banco</button>
     </div>
   </div>
+</div>
 
-  <nav class="abas" role="tablist">
-    <button class="aba" id="tabPainel" role="tab" aria-selected="true" data-aba="painel">
-      Painel <span class="conta" id="contaPainel">0</span>
-    </button>
-    <button class="aba" id="tabAcomp" role="tab" aria-selected="false" data-aba="acompanhamento">
-      Acompanhamento <span class="conta" id="contaAcomp">0</span>
-    </button>
-    <button class="aba" id="tabSemana" role="tab" aria-selected="false" data-aba="semana">
-      Semana <span class="conta" id="contaSemana">0</span>
-    </button>
-    <button class="aba" id="tabPlano" role="tab" aria-selected="false" data-aba="planejamento">
-      Planejamento <span class="conta" id="contaPlano">0</span>
-    </button>
-  </nav>
-
-  <div class="carimbo__acoes">
-    <div class="usuario"><span id="usuarioAtivo"></span>
-      <button class="btn btn--claro btn--p" id="btnSair">Sair</button></div>
-    <button class="btn btn--claro btn--p" id="btnLocais">Locais</button>
-    <button class="btn btn--claro btn--p" id="btnEfetivo">Efetivo</button>
-    <button class="btn btn--claro btn--p" id="btnDados">Dados</button>
-    <button class="btn btn--marca" id="btnIrPlano">+ Nova tarefa</button>
+<!-- ============ aplicacao ============ -->
+<div id="app" class="hide">
+<header>
+  <div class="brand">
+    <img id="logo-img" src="assets/img/logo.png" alt="Villa Ninita">
+    <div class="mark hide" id="logo-mark">VN</div>
+    <div><b>Villa Ninita</b><span>Controle de produção</span></div>
+  </div>
+  <div class="right">
+    <span class="chip-papel" id="chip-papel">-</span>
+    <button class="ghost" id="btn-sair">Sair</button>
   </div>
 </header>
 
+<div id="barra-sync" class="sync hide">
+  <span class="dot"></span><span id="sync-txt"></span>
+  <button class="btn sm" id="sync-ja">Enviar agora</button>
+</div>
+
 <main>
-  <!-- ========================= PAINEL ========================= -->
-  <section class="tela" id="painel" role="tabpanel" aria-labelledby="tabPainel">
-    <div id="avisoArmazenamento" class="aviso oculto"></div>
+  <!-- ---------- LANCAR ---------- -->
+  <section class="view on" id="view-lancar">
+    <div class="view-head"><h2>Lançar produção</h2><p id="hoje"></p></div>
+    <div id="lanc-msg"></div>
 
-
-    <div class="indicadores">
-      <div class="ind"><span class="ind__n" id="kpiTotal">0</span><span class="ind__r">Serviços</span></div>
-      <div class="ind ind--andamento"><span class="ind__n" id="kpiAndamento">0</span><span class="ind__r">Em andamento</span></div>
-      <div class="ind"><span class="ind__n" id="kpiPlanejado">0</span><span class="ind__r">Planejados</span></div>
-      <div class="ind ind--concluido"><span class="ind__n" id="kpiConcluido">0</span><span class="ind__r">Concluídos</span></div>
-      <div class="ind ind--atrasado"><span class="ind__n" id="kpiAtrasado">0</span><span class="ind__r">Em atraso</span></div>
-      <div class="ind"><span class="ind__n" id="kpiFotos">0</span><span class="ind__r">Fotos no acervo</span></div>
+    <div class="card">
+      <div class="grid g2">
+        <div class="fld"><label>Data</label>
+          <input type="date" id="f-data"><div class="err hide" id="e-data"></div></div>
+        <div class="fld"><label>Local / frente</label><select id="f-local"></select></div>
+      </div>
+      <div class="fld" style="margin-top:12px"><label>Serviço executado</label>
+        <select id="f-servico"></select>
+        <div class="hint" id="h-servico"></div></div>
     </div>
 
-    <div class="filtro-local" id="filtroLocal"></div>
-
-    <div class="barra">
-      <div class="campo-busca">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-        <input type="text" id="busca" placeholder="Buscar por título, local, colaborador ou código">
+    <div class="card">
+      <h3>Como lançar</h3>
+      <div class="seg" id="f-modo">
+        <button data-modo="equipe" class="on">Equipe (rateio igual)</button>
+        <button data-modo="individual">Individual</button>
       </div>
-      <select id="filtroStatus">
-        <option value="aberto" selected>Em aberto (não concluídos)</option>
+      <div class="grid g2" style="margin-top:12px">
+        <div class="fld" id="box-total"><label>Quantidade total do dia <span id="un-total"></span></label>
+          <input type="number" id="f-total" step="0.001" min="0" inputmode="decimal" placeholder="0,000"></div>
+        <div class="fld"><label>Horas por colaborador</label>
+          <input type="number" id="f-horas" step="0.5" min="0" max="24" value="8" inputmode="decimal"></div>
+      </div>
+      <div class="rateio hide" id="box-rateio"></div>
+    </div>
+
+    <div class="card">
+      <h3>Quem executou</h3>
+      <div class="pick-top">
+        <input id="f-busca" placeholder="Buscar nome ou matrícula" autocapitalize="off">
+        <select id="f-filtro">
+          <option value="">Todos</option>
+          <option value="Profissional">Profissionais</option>
+          <option value="Servente">Serventes</option>
+        </select>
+      </div>
+      <div class="btn-row" style="margin-bottom:10px">
+        <button class="btn sec sm" id="b-todos">Marcar visíveis</button>
+        <button class="btn sec sm" id="b-limpar">Limpar</button>
+        <span style="margin-left:auto;align-self:center;font-size:12.5px;color:var(--muted)"
+              id="cont-sel">0 selecionados</span>
+      </div>
+      <div class="pick" id="lista-colab"></div>
+    </div>
+
+    <div class="card">
+      <div class="fld"><label>Observação / interferência</label>
+        <textarea id="f-obs" rows="2" placeholder="Falta de material, chuva, retrabalho..."></textarea></div>
+      <button class="btn" id="b-salvar" style="margin-top:12px">Salvar lançamento</button>
+    </div>
+
+    <div class="card">
+      <h3>Lançamentos de hoje</h3>
+      <div id="hoje-lista"></div>
+    </div>
+  </section>
+
+  <!-- ---------- PRODUCAO ---------- -->
+  <section class="view" id="view-producao">
+    <div class="view-head"><h2>Produção</h2><p>Fechamento mensal</p></div>
+    <div class="card">
+      <div class="grid g3">
+        <div class="fld"><label>Mês</label><input type="month" id="p-mes"></div>
+        <div class="fld"><label>Serviço</label><select id="p-servico"><option value="">Todos</option></select></div>
+        <div class="fld"><label>Categoria</label><select id="p-cat">
+          <option value="">Todas</option><option value="Profissional">Profissionais</option>
+          <option value="Servente">Serventes</option></select></div>
+      </div>
+      <div class="btn-row" style="margin-top:12px">
+        <button class="btn sm" id="p-buscar">Atualizar</button>
+        <button class="btn sec sm" id="p-csv">Exportar CSV</button>
+        <button class="btn sec sm" id="p-imprimir">Imprimir</button>
+      </div>
+    </div>
+    <div class="kpis" id="p-kpis"></div>
+    <div class="card"><h3>Por colaborador</h3><div id="p-colab"></div></div>
+    <div class="card"><h3>Por serviço</h3><div id="p-serv"></div></div>
+    <div class="card"><h3>Lançamentos do período</h3><div id="p-lanc"></div></div>
+  </section>
+
+  <!-- ---------- ATIVIDADES ---------- -->
+  <section class="view" id="view-atividades">
+    <div class="view-head"><h2>Atividades</h2><p>Cadastro e acompanhamento</p></div>
+    <div class="btn-row" style="margin-bottom:12px">
+      <button class="btn sm eng-only" id="a-nova">Nova atividade</button>
+      <select id="a-filtro" style="padding:9px 11px;border:1px solid var(--line-2);border-radius:8px">
         <option value="">Todos os status</option>
-        <option value="planejado">Planejado</option>
-        <option value="andamento">Em andamento</option>
-        <option value="concluido">Concluído</option>
-        <option value="paralisado">Paralisado</option>
+        <option>Não iniciada</option><option>Em andamento</option>
+        <option>Paralisada</option><option>Concluída</option>
       </select>
-      <select id="filtroTitulo"><option value="">Todos os serviços</option></select>
-      <select id="filtroResp"><option value="">Todos os responsáveis</option></select>
-      <select id="ordenacao">
-        <option value="inicio">Ordenar por início</option>
-        <option value="fim">Ordenar por término</option>
-        <option value="duracao">Ordenar por duração</option>
-        <option value="titulo">Ordenar por título</option>
-        <option value="atualizacao">Ordenar por última atualização</option>
-      </select>
-      <div class="sep"></div>
-      <div class="alternador">
-        <button id="visaoQuadro" aria-pressed="true">Quadro</button>
-        <button id="visaoTempo" aria-pressed="false">Linha do tempo</button>
+    </div>
+    <div class="card hide" id="a-form">
+      <h3 id="a-form-tit">Nova atividade</h3>
+      <input type="hidden" id="a-id">
+      <div class="fld"><label>Título</label><input id="a-titulo" placeholder="Ex.: Alvenaria do térreo - Torre A"></div>
+      <div class="grid g2" style="margin-top:12px">
+        <div class="fld"><label>Serviço</label><select id="a-servico"><option value="">-</option></select></div>
+        <div class="fld"><label>Local</label><select id="a-local"><option value="">-</option></select></div>
+        <div class="fld"><label>Início</label><input type="date" id="a-ini"></div>
+        <div class="fld"><label>Fim previsto</label><input type="date" id="a-fimp"></div>
+        <div class="fld"><label>Fim real</label><input type="date" id="a-fimr"></div>
+        <div class="fld"><label>Status</label><select id="a-status">
+          <option>Não iniciada</option><option>Em andamento</option>
+          <option>Paralisada</option><option>Concluída</option></select></div>
+        <div class="fld"><label>Responsável</label><input id="a-resp"></div>
+        <div class="fld"><label>Quantidade prevista</label><input type="number" id="a-qtd" step="0.001"></div>
       </div>
-      <button class="btn btn--p" data-acao="editar-lote" data-origem="painel">Editar em lote</button>
-      <button class="btn btn--p" id="btnImprimir">Imprimir</button>
-    </div>
-
-    <div id="resumoQuant"></div>
-
-    <div class="quadro" id="quadro"></div>
-    <div class="gantt oculto" id="linhaTempo"></div>
-  </section>
-
-  <!-- ==================== ACOMPANHAMENTO ==================== -->
-  <section class="tela oculto" id="acompanhamento" role="tabpanel" aria-labelledby="tabAcomp">
-    <div class="painel-duplo">
-      <aside class="lista">
-        <div class="lista__cab">
-          <span class="rotulo">Serviços</span>
-          <select id="filtroLista" class="btn btn--p" style="padding:4px 6px">
-            <option value="abertos">Em aberto</option>
-            <option value="andamento">Só em andamento</option>
-            <option value="todos">Todos</option>
-          </select>
-        </div>
-        <div class="lista__itens" id="listaServicos"></div>
-      </aside>
-
-      <div id="detalhe"></div>
-    </div>
-  </section>
-
-  <!-- ======================= PLANEJAMENTO ======================= -->
-  <!-- ===================== PROGRAMAÇÃO SEMANAL ===================== -->
-  <section class="tela oculto" id="semana" role="tabpanel" aria-labelledby="tabSemana">
-    <div id="semanaConteudo"></div>
-  </section>
-
-  <section class="tela oculto" id="planejamento" role="tabpanel" aria-labelledby="tabPlano">
-    <div class="indicadores" id="indPlano"></div>
-
-    <div class="barra">
-      <div class="campo-busca">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-        <input type="text" id="buscaPlano" placeholder="Buscar tarefa planejada">
+      <div class="fld" style="margin-top:12px"><label>Observação</label>
+        <textarea id="a-obs" rows="2"></textarea></div>
+      <div class="btn-row" style="margin-top:12px">
+        <button class="btn sm" id="a-salvar">Salvar</button>
+        <button class="btn sec sm" id="a-cancelar">Cancelar</button>
       </div>
-      <select id="filtroDiscPlano"><option value="">Todas as disciplinas</option></select>
-      <div class="sep"></div>
-      <button class="btn btn--marca" id="btnNovaTarefa">+ Nova tarefa planejada</button>
-      <button class="btn" data-acao="lote">Cadastro em lote</button>
-      <button class="btn" data-acao="importar">Importar planilha</button>
-      <button class="btn" data-acao="editar-lote" data-origem="planejamento">Editar em lote</button>
     </div>
+    <div class="acts" id="a-lista"></div>
+  </section>
 
-    <div id="tabelaPlano"></div>
+  <!-- ---------- CADASTROS ---------- -->
+  <section class="view" id="view-cadastros">
+    <div class="view-head"><h2>Cadastros</h2><p>Colaboradores, serviços, preços e locais</p></div>
+    <div class="seg" id="c-abas" style="margin-bottom:14px">
+      <button data-aba="colab" class="on">Colaboradores</button>
+      <button data-aba="serv">Serviços e preços</button>
+      <button data-aba="loc">Locais</button>
+    </div>
+    <div id="c-colab" class="card"><h3>Colaboradores</h3>
+      <div class="btn-row" style="margin-bottom:10px">
+        <button class="btn sm eng-only" id="cc-novo">Adicionar</button></div>
+      <div id="cc-tab"></div></div>
+    <div id="c-serv" class="card hide"><h3>Serviços e preços unitários</h3>
+      <div class="btn-row" style="margin-bottom:10px">
+        <button class="btn sm eng-only" id="cs-novo">Adicionar</button></div>
+      <div id="cs-tab"></div></div>
+    <div id="c-loc" class="card hide"><h3>Locais / frentes</h3>
+      <div class="btn-row" style="margin-bottom:10px">
+        <button class="btn sm eng-only" id="cl-novo">Adicionar</button></div>
+      <div id="cl-tab"></div></div>
   </section>
 </main>
 
-<div id="modais"></div>
-<div class="toast" id="toast"></div>
+<nav>
+  <button data-view="lancar" class="on"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Lançar</button>
+  <button data-view="producao"><svg viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg>Produção</button>
+  <button data-view="atividades"><svg viewBox="0 0 24 24"><path d="M9 11l3 3 7-7"/><path d="M20 12v7a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2h9"/></svg>Atividades</button>
+  <button data-view="cadastros"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.6 1.6 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.6 1.6 0 00-2.7 1.1V21a2 2 0 11-4 0v-.1A1.6 1.6 0 007.5 19l-.1.1a2 2 0 11-2.8-2.8l.1-.1A1.6 1.6 0 003 13.6H3a2 2 0 110-4h.1A1.6 1.6 0 004.6 7.5l-.1-.1a2 2 0 112.8-2.8l.1.1a1.6 1.6 0 002.7-1.1V3a2 2 0 114 0v.1a1.6 1.6 0 002.7 1.1l.1-.1a2 2 0 112.8 2.8l-.1.1a1.6 1.6 0 001.1 2.7H21a2 2 0 110 4h-.1a1.6 1.6 0 00-1.5 1.3z"/></svg>Cadastros</button>
+</nav>
+</div>
 
-<script type="module" src="assets/js/main.js"></script>
-<script>
-/* Segurança de publicação: se a pasta assets/ ou o config.js não
-   foram enviados junto com o index.html, os módulos não carregam e a
-   tela ficaria em branco. Aqui o problema vira uma mensagem legível. */
-window.addEventListener("load", function(){
-  if(window.vnCarregado) return;
-  var a = document.getElementById("avisoArmazenamento");
-  document.body.classList.remove("bloqueado");
-  if(a){
-    a.classList.remove("oculto");
-    a.innerHTML = "<strong>Atenção.</strong> Os arquivos do sistema não carregaram. " +
-      "Confira se a pasta assets e o arquivo config.js foram publicados junto com o index.html, " +
-      "e se a página está sendo aberta por um endereço http (Live Server, GitHub Pages ou Netlify), " +
-      "e não com dois cliques no arquivo.";
-  }
-});
-</script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

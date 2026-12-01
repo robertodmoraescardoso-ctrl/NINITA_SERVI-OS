@@ -1,0 +1,17 @@
+{
+  "name": "Villa Ninita - Controle de Produção",
+  "short_name": "Villa Ninita",
+  "description": "Apontamento de produção diária da obra",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0E4C45",
+  "theme_color": "#0E4C45",
+  "lang": "pt-BR",
+  "icons": [
+    { "src": "assets/img/icone.png", "sizes": "64x64", "type": "image/png", "purpose": "any" },
+    { "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='90' fill='%230E4C45'/%3E%3Crect x='80' y='80' width='352' height='352' rx='54' fill='%23B8761F'/%3E%3Ctext x='256' y='336' font-family='Arial,Helvetica,sans-serif' font-size='196' font-weight='bold' fill='%23fff' text-anchor='middle'%3EVN%3C/text%3E%3C/svg%3E",
+      "sizes": "512x512", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
