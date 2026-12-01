@@ -182,6 +182,18 @@ td input[type=number]{max-width:104px}
 .act.s-par .st{background:var(--warn-soft);color:var(--warn)}
 .act .acts-b{margin-top:10px;display:flex;gap:7px}
 
+/* ---------- semana ---------- */
+.card.dia>h3{display:flex;align-items:center;gap:8px;text-transform:capitalize;
+  padding-bottom:9px;border-bottom:1px solid var(--line)}
+.prog{padding:11px 0;border-bottom:1px dashed var(--line)}
+.prog:last-child{border-bottom:0;padding-bottom:2px}
+.prog>b{font-size:14px;font-weight:650;display:block}
+.prog .sub{color:var(--muted);font-size:12px;margin:2px 0 7px}
+.prog .row{display:flex;gap:16px;flex-wrap:wrap;font-size:12.5px;color:var(--ink-2)}
+.prog .row i{display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;
+  color:var(--muted);font-style:normal;font-weight:650}
+.prog .acts-b{margin-top:9px}
+
 /* ---------- nav inferior ---------- */
 nav{
   position:fixed;left:0;right:0;bottom:0;z-index:50;
@@ -191,9 +203,11 @@ nav{
 }
 nav button{
   flex:1;border:0;background:none;color:var(--muted);
-  padding:6px 2px;display:flex;flex-direction:column;align-items:center;gap:3px;
-  font-size:10.5px;font-weight:650;border-radius:var(--r-sm);min-height:56px;
+  padding:6px 1px;display:flex;flex-direction:column;align-items:center;gap:3px;
+  font-size:10px;font-weight:650;border-radius:var(--r-sm);min-height:56px;
+  letter-spacing:-.01em;
 }
+@media(max-width:340px){nav button{font-size:9px}}
 nav button svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.9;
   stroke-linecap:round;stroke-linejoin:round}
 nav button.on{color:var(--brand)}
@@ -216,7 +230,7 @@ nav button.on svg{stroke-width:2.2}
   font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.3);max-width:88vw;text-align:center}
 .toast.e{background:var(--warn)}
 @media print{
-  header,nav,.btn,.btn-row,.pick-top,#setup,#login{display:none !important}
+  header,nav,.btn,.btn-row,.pick-top,#setup,#login,.sync{display:none !important}
   body{background:#fff;padding:0}
   .card{break-inside:avoid;box-shadow:none}
   .tw{overflow:visible;border:0}

@@ -4,7 +4,8 @@
 const $ = id => document.getElementById(id);
 const CFG_KEY = 'vn_cfg', FILA_KEY = 'vn_fila', CACHE_KEY = 'vn_cache';
 let sb = null;
-const S = { papel:'encarregado', nome:'', colab:[], serv:[], loc:[], precos:[], modo:'equipe', sel:new Map() };
+const S = { papel:'encarregado', nome:'', colab:[], serv:[], loc:[], precos:[], modo:'equipe',
+            sel:new Map(), progSel:new Set() };
 
 /* ---------- utilitarios ---------- */
 const nf = (n,d=2) => (n==null||n===''||isNaN(n)) ? '-' :
@@ -226,6 +227,7 @@ document.querySelectorAll('nav button').forEach(b=>{
     document.querySelectorAll('.view').forEach(v=>v.classList.remove('on'));
     $('view-'+b.dataset.view).classList.add('on');
     window.scrollTo(0,0);
+    if(b.dataset.view==='semana') carregarSemana();
     if(b.dataset.view==='producao') carregarProducao();
     if(b.dataset.view==='prod_atividades') carregarAtividades();
     if(b.dataset.view==='cadastros') renderCadastros();
@@ -445,7 +447,7 @@ async function carregarProducao(){
   if(error){ $('p-kpis').innerHTML=''; $('p-serv').innerHTML=''; $('p-lanc').innerHTML='';
     $('p-colab').innerHTML = `<div class="empty">${esc(error.message)}</div>`; return; }
   PROD = data||[];
-  renderKpis(); renderPorColab(); renderPorServico(); renderLanc();
+  renderKpis(); renderPorColab(); renderPorServico(); renderRup(); renderLanc();
 }
 $('p-buscar').onclick = carregarProducao;
 $('p-mes').onchange = carregarProducao;
@@ -544,6 +546,226 @@ $('p-csv').onclick = () => {
   a.download = 'producao_villa_ninita_'+periodo().rot+'.csv'; a.click();
   toast('CSV gerado');
 };
+
+
+/* ---------- SEMANA: programacao e realizado ---------- */
+let PROG = [];
+const diaMs = 86400000;
+function segunda(iso){
+  const d = new Date((iso||hojeISO())+'T12:00:00');
+  const w = d.getDay();                        // 0 dom ... 6 sab
+  d.setDate(d.getDate() - (w === 0 ? 6 : w - 1));
+  return d.toISOString().slice(0,10);
+}
+function diasSemana(iso){
+  const ini = new Date(segunda(iso)+'T12:00:00'), out = [];
+  for(let i=0;i<6;i++){                        // segunda a sabado, sem domingo
+    const d = new Date(ini.getTime() + i*diaMs);
+    out.push(d.toISOString().slice(0,10));
+  }
+  return out;
+}
+async function carregarSemana(){
+  if(!$('w-ref').value) $('w-ref').value = hojeISO();
+  const dias = diasSemana($('w-ref').value);
+  $('w-periodo').textContent = 'De ' + dmy(dias[0]) + ' (seg) a ' + dmy(dias[5]) + ' (sáb) - domingo sem produção';
+  $('w-dia').innerHTML = dias.map(d=>`<option value="${d}">${dow(d)} ${dmy(d).slice(0,5)}</option>`).join('');
+  $('w-local').innerHTML = '<option value="">Não informado</option>' +
+    S.loc.map(x=>`<option value="${x.id}">${esc(x.nome)}</option>`).join('');
+  $('w-servico').innerHTML = S.serv.map(x=>`<option value="${x.id}">${esc(x.codigo+' - '+x.nome)}</option>`).join('');
+  let data=null, error=null;
+  try { const r = await sb.from('vw_prod_programado').select('*')
+          .gte('data',dias[0]).lte('data',dias[5]).order('data');
+        data=r.data; error=r.error; }
+  catch(e){ error={message:'Sem conexão. A programação precisa de internet.'}; }
+  if(error){ $('w-grade').innerHTML = `<div class="empty">${esc(error.message)}</div>`; return; }
+  PROG = data||[]; renderSemana(dias);
+}
+$('w-ref').onchange = carregarSemana;
+$('w-hoje').onclick = () => { $('w-ref').value = hojeISO(); carregarSemana(); };
+$('w-ant').onclick  = () => { const d=new Date(segunda($('w-ref').value)+'T12:00:00');
+  d.setDate(d.getDate()-7); $('w-ref').value=d.toISOString().slice(0,10); carregarSemana(); };
+$('w-prox').onclick = () => { const d=new Date(segunda($('w-ref').value)+'T12:00:00');
+  d.setDate(d.getDate()+7); $('w-ref').value=d.toISOString().slice(0,10); carregarSemana(); };
+
+function renderSemana(dias){
+  $('w-grade').innerHTML = dias.map(dia=>{
+    const itens = PROG.filter(p=>p.data===dia);
+    const corpo = itens.length ? itens.map(p=>{
+      const at = p.atingimento==null ? null : Number(p.atingimento);
+      const cor = at==null ? '' : at>=1 ? 'meta-ok' : 'meta-no';
+      const real = p.realizado==null ? 'sem apontamento'
+        : nf(p.realizado,2)+' '+p.unidade+(at!=null?` <span class="${cor}">(${nf(at*100,0)}% da meta)</span>`:'');
+      const rup = (p.realizado>0 && p.hh_realizado>0) ? nf(p.hh_realizado/p.realizado,3)+' Hh/'+p.unidade : '-';
+      return `<div class="prog">
+        <b>${esc(p.servico_codigo)} - ${esc(p.servico)}</b>
+        <div class="sub">${esc(p.local||'Local não informado')}</div>
+        <div class="row">
+          <div><i>Meta</i>${p.meta_quantidade==null?'-':nf(p.meta_quantidade,2)+' '+esc(p.unidade)}</div>
+          <div><i>Realizado</i>${real}</div>
+          <div><i>Equipe</i>${p.efetivo_previsto} prev. / ${p.efetivo_real||0} real</div>
+          <div><i>RUP do dia</i>${rup}</div>
+        </div>
+        ${p.observacao?`<div class="sub" style="margin-top:7px">${esc(p.observacao)}</div>`:''}
+        ${eng()?`<div class="acts-b"><button class="btn sec sm" data-prog="${p.programacao_id}">Editar</button></div>`:''}
+      </div>`;
+    }).join('') : '<div class="empty" style="padding:14px">Nada programado</div>';
+    return `<div class="card dia"><h3>${dow(dia)} - ${dmy(dia)}</h3>${corpo}</div>`;
+  }).join('');
+  $('w-grade').querySelectorAll('[data-prog]').forEach(b=>
+    b.onclick = () => abrirProg(Number(b.dataset.prog)));
+}
+
+function pickEquipe(sel){
+  S.progSel = new Set(sel||[]);
+  const render = () => {
+    $('w-equipe').innerHTML = S.colab.map(c=>{
+      const on = S.progSel.has(c.id);
+      const tag = c.categoria==='Profissional'?'<span class="tag p">Prof</span>':'<span class="tag s">Serv</span>';
+      return `<label class="pk ${on?'on':''}"><input type="checkbox" data-w="${c.id}" ${on?'checked':''}>
+        <div class="who"><b>${esc(c.nome)}</b><small>${c.matricula} | ${esc(c.funcao||c.categoria)}</small></div>${tag}</label>`;
+    }).join('');
+    $('w-cont').textContent = '(' + S.progSel.size + ')';
+    $('w-equipe').querySelectorAll('[data-w]').forEach(cb=> cb.onchange = () => {
+      const id = Number(cb.dataset.w);
+      cb.checked ? S.progSel.add(id) : S.progSel.delete(id);
+      render(); sugerirMeta();
+    });
+  };
+  render();
+}
+function sugerirMeta(){
+  const s = S.serv.find(x=>String(x.id)===$('w-servico').value);
+  $('w-un').textContent = s ? '('+s.unidade+')' : '';
+  const box = $('w-sugestao'), n = S.progSel ? S.progSel.size : 0;
+  if(!s || !s.meta_dia || !n){ box.classList.add('hide'); return; }
+  const sug = Number(s.meta_dia) * n;
+  box.classList.remove('hide');
+  box.innerHTML = `Meta de referência do cadastro: <b>${nf(s.meta_dia)} ${s.unidade}/dia</b> por pessoa.
+    Para ${n} colaborador(es): <b>${nf(sug,2)} ${s.unidade}</b> no dia.
+    <button class="btn sec sm" id="w-usar" style="margin-left:8px">Usar</button>`;
+  $('w-usar').onclick = () => { $('w-meta').value = Math.round(sug*1000)/1000; };
+}
+$('w-servico').onchange = sugerirMeta;
+
+function abrirProg(id){
+  const p = PROG.find(x=>x.programacao_id===id) || {};
+  $('w-form-tit').textContent = id ? 'Editar programação' : 'Programar serviço';
+  $('w-id').value = p.programacao_id || '';
+  if(p.data) $('w-dia').value = p.data;
+  $('w-servico').value = p.servico_id || (S.serv[0]&&S.serv[0].id) || '';
+  $('w-local').value = '';
+  if(p.local){ const l = S.loc.find(x=>x.nome===p.local); if(l) $('w-local').value = l.id; }
+  $('w-meta').value = p.meta_quantidade ?? '';
+  $('w-horas').value = p.horas_previstas ?? 8;
+  $('w-obs').value = p.observacao || '';
+  pickEquipe(p.colaborador_ids || []);
+  sugerirMeta();
+  $('w-excluir').classList.toggle('hide', !id);
+  $('w-form').classList.remove('hide');
+  $('w-form').scrollIntoView({behavior:'smooth'});
+}
+$('w-nova').onclick = () => abrirProg(null);
+$('w-cancelar').onclick = () => $('w-form').classList.add('hide');
+$('w-salvar').onclick = async () => {
+  const reg = {
+    data: $('w-dia').value,
+    servico_id: Number($('w-servico').value),
+    local_id: $('w-local').value ? Number($('w-local').value) : null,
+    colaborador_ids: [...(S.progSel||[])],
+    meta_quantidade: $('w-meta').value === '' ? null : Number($('w-meta').value),
+    horas_previstas: Number($('w-horas').value||8),
+    observacao: $('w-obs').value.trim() || null
+  };
+  if(!reg.data || !reg.servico_id) return toast('Informe o dia e o serviço', true);
+  const id = $('w-id').value;
+  const { error } = id ? await sb.from('prod_programacao').update(reg).eq('id',Number(id))
+                       : await sb.from('prod_programacao').insert(reg);
+  if(error){
+    if(error.code === '23505') return toast('Esse serviço já está programado nesse dia e local', true);
+    return toast(error.message, true);
+  }
+  toast('Programação salva'); $('w-form').classList.add('hide'); carregarSemana();
+};
+$('w-excluir').onclick = async () => {
+  const id = Number($('w-id').value); if(!id) return;
+  if(!confirm('Excluir esta programação?')) return;
+  const { error } = await sb.from('prod_programacao').delete().eq('id',id);
+  if(error) return toast(error.message, true);
+  toast('Programação excluída'); $('w-form').classList.add('hide'); carregarSemana();
+};
+
+// no Lancar: puxa a equipe programada para a data e o servico escolhidos
+$('b-programada').onclick = async () => {
+  const s = servicoSel(); const d = $('f-data').value;
+  if(!s || !d) return toast('Escolha a data e o serviço primeiro', true);
+  let r;
+  try { r = await sb.from('prod_programacao').select('colaborador_ids,meta_quantidade,horas_previstas')
+          .eq('data',d).eq('servico_id',s.id).maybeSingle(); }
+  catch(e){ return toast('Sem conexão para buscar a programação', true); }
+  if(r.error) return toast(r.error.message, true);
+  if(!r.data || !r.data.colaborador_ids || !r.data.colaborador_ids.length)
+    return toast('Nada programado para esse serviço nesse dia', true);
+  S.sel.clear();
+  r.data.colaborador_ids.forEach(id => { if(S.colab.some(c=>c.id===id)) S.sel.set(id,{quantidade:''}); });
+  if(r.data.horas_previstas) $('f-horas').value = r.data.horas_previstas;
+  renderColab(); atualizarRateio();
+  toast(S.sel.size + ' colaborador(es) da programação' +
+    (r.data.meta_quantidade ? ' | meta do dia: ' + nf(r.data.meta_quantidade,2) + ' ' + s.unidade : ''));
+};
+
+/* ---------- RUP (metodo Souza) ---------- */
+function calcRup(linhas){
+  const porDia = new Map();
+  linhas.forEach(r=>{
+    const o = porDia.get(r.data) || {q:0,h:0};
+    o.q += Number(r.quantidade||0); o.h += Number(r.horas||0);
+    porDia.set(r.data,o);
+  });
+  const dias = [...porDia].map(([d,o])=>({d, q:o.q, h:o.h, rup: o.q>0 ? o.h/o.q : null}))
+                          .filter(x=>x.rup!=null).sort((a,b)=> a.d < b.d ? -1 : 1);
+  const Q = dias.reduce((a,b)=>a+b.q,0), H = dias.reduce((a,b)=>a+b.h,0);
+  const cum = Q>0 ? H/Q : null;
+  let pot = null;
+  if(cum!=null){
+    const bons = dias.filter(x=>x.rup<=cum).map(x=>x.rup).sort((a,b)=>a-b);
+    if(bons.length) pot = bons.length%2 ? bons[(bons.length-1)/2]
+                       : (bons[bons.length/2-1]+bons[bons.length/2])/2;
+  }
+  return {dias, Q, H, cum, pot};
+}
+function renderRup(){
+  if(!PROD.length) return $('p-rup').innerHTML = '';
+  const porServ = new Map();
+  PROD.forEach(r=>{
+    if(!porServ.has(r.servico_codigo))
+      porServ.set(r.servico_codigo, {nome:r.servico, un:r.unidade, linhas:[]});
+    porServ.get(r.servico_codigo).linhas.push(r);
+  });
+  const linhas = [...porServ].map(([cod,o])=>{
+    const k = calcRup(o.linhas);
+    const melhor = k.dias.length ? k.dias.reduce((a,b)=> b.rup < a.rup ? b : a) : null;
+    const pior   = k.dias.length ? k.dias.reduce((a,b)=> b.rup > a.rup ? b : a) : null;
+    const ganho  = (k.cum!=null && k.pot!=null && k.cum>0) ? (k.cum - k.pot)/k.cum : null;
+    return {cod, ...o, ...k, melhor, pior, ganho};
+  });
+  $('p-rup').innerHTML = `<div class="tw"><table><thead><tr>
+    <th>Código</th><th>Serviço</th><th class="n">Quantidade</th><th class="n">Hh</th>
+    <th class="n">RUP cum.</th><th class="n">RUP pot.</th><th class="n">Melhor dia</th>
+    <th class="n">Pior dia</th><th class="n">Ganho possível</th></tr></thead><tbody>
+    ${linhas.map(o=>`<tr>
+      <td>${esc(o.cod)}</td><td>${esc(o.nome)}</td>
+      <td class="n">${nf(o.Q,2)} ${esc(o.un)}</td><td class="n">${nf(o.H,1)}</td>
+      <td class="n">${nf(o.cum,3)}</td>
+      <td class="n meta-ok">${nf(o.pot,3)}</td>
+      <td class="n">${o.melhor?nf(o.melhor.rup,3)+' ('+dmy(o.melhor.d).slice(0,5)+')':'-'}</td>
+      <td class="n">${o.pior?nf(o.pior.rup,3)+' ('+dmy(o.pior.d).slice(0,5)+')':'-'}</td>
+      <td class="n">${o.ganho!=null?nf(o.ganho*100,1)+'%':'-'}</td></tr>`).join('')}
+    </tbody></table></div>
+    <div class="hint" style="margin-top:8px;font-size:12px;color:var(--muted)">
+      Unidade da RUP: Hh por unidade do serviço. Ganho possível é o quanto a RUP cumulativa
+      cairia se todos os dias rendessem como os melhores.</div>`;
+}
 
 /* ---------- ATIVIDADES ---------- */
 let ATIV = [];
