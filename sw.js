@@ -1,5 +1,5 @@
 /* Villa Ninita - service worker: permite abrir o app sem internet */
-const CACHE = 'vn-prod-v2';
+const CACHE = 'vn-prod-v3';
 const ARQ = ['./','./index.html','./styles.css','./config.js','./app.js',
             './manifest.json','./assets/img/logo.png','./assets/img/icone.png'];
 
