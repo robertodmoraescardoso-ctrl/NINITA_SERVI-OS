@@ -7,8 +7,10 @@ Obra Villa Ninita (Poço da Panela, Recife/PE — Rio Ave).
 ## Como usar
 
 1. **Banco:** Supabase > SQL Editor > rode, nesta ordem,
-   `migracoes/004_producao_valores.sql` e `migracoes/005_programacao_rup.sql`.
-   Pode rodar de novo quando quiser: não duplicam dados.
+   `migracoes/004_producao_valores.sql`, `migracoes/005_programacao_rup.sql` e
+   `migracoes/006_atividades_automaticas.sql`.
+   Pode rodar de novo quando quiser: não duplicam dados. Sem a 006 o app continua
+   funcionando, mas avisa na tela que o vínculo automático está desligado.
 2. **Seu login:** crie o usuário em Authentication > Users e rode, trocando o e-mail:
 
    ```sql
@@ -26,8 +28,37 @@ Obra Villa Ninita (Poço da Panela, Recife/PE — Rio Ave).
 | Lançar | Data (domingo bloqueado), local, serviço e quem executou. Modo **equipe** divide a quantidade total igualmente entre os selecionados; modo **individual** aceita a quantidade de cada um. "Equipe programada" traz quem foi programado para aquele dia |
 | Semana | Programação de segunda a sábado: serviço, local, equipe e meta por dia, com o realizado e a RUP do dia lado a lado |
 | Produção | Fechamento mensal: dias, horas, produção por colaborador e por serviço, RUP, valor a pagar, exportação em CSV e impressão |
-| Atividades | Cadastro e acompanhamento: datas de início, fim previsto, fim real, status e duração |
-| Cadastros | Colaboradores, serviços com preço por categoria, e locais |
+| Atividades | Cadastro e acompanhamento: início, fim previsto, fim real, status, duração, quanto já foi realizado, avanço contra o previsto, RUP e a lista dos lançamentos daquela atividade |
+| Obra | Esquema vertical: cada torre como uma pilha de andares. Toque no andar para ver as atividades dali, com avanço, datas e lançamentos |
+| Cadastros | Colaboradores, serviços com preço por categoria, e locais (com o nível que ordena o esquema vertical) |
+
+## O lançamento se amarra sozinho
+
+Ao salvar um lançamento, o banco faz três coisas sem ninguém pedir:
+
+1. **Acha a atividade** daquele serviço naquele local e amarra o lançamento nela.
+   Se não existir nenhuma, abre uma atividade automática (marcada como `automática` na tela),
+   com início no dia do lançamento e status *Em andamento*. Uma atividade que a engenharia
+   cadastrou a mão tem preferência; uma já concluída não volta sozinha para *Em andamento*.
+2. **Põe o dia na Semana**, mesmo que ninguém tenha programado aquele serviço. A linha
+   aparece com o selo *lançado sem programação* e com a equipe que lançou. Quando a
+   engenharia edita essa linha e salva, ela deixa de ser automática.
+3. **Alimenta o acompanhamento**: início e fim de cada atividade passam a sair dos próprios
+   lançamentos (primeiro e último dia apontado), ao lado das datas planejadas.
+
+Quem lança offline não perde nada: o vínculo é feito no banco, quando a fila sobe.
+
+## Esquema vertical da obra
+
+A aba **Obra** monta cada torre como uma pilha de andares, de cima para baixo. Cada faixa
+mostra o andar, quantas atividades existem ali, a barra de avanço e a cor do status
+(laranja em andamento, vermelho paralisada, verde concluída, hachurado sem atividade).
+Tocando na faixa, abrem-se as atividades daquele andar com início, último lançamento,
+fim previsto, fim real, realizado, avanço, RUP, os lançamentos e um atalho para lançar ali.
+
+A ordem da pilha vem da coluna **nível** de cada local (Cadastros > Locais):
+`0` térreo, `1` primeiro pavimento, `-1` subsolo, `90` cobertura. Local sem nível
+(periferia, canteiro) fica fora da pilha, no grupo *Outros locais*.
 
 ## Funciona sem internet
 
@@ -57,8 +88,9 @@ para ele, inclusive na consulta de produção.
 Todas as tabelas deste módulo usam o prefixo `prod_`:
 `prod_perfis`, `prod_colaboradores`, `prod_servicos`, `prod_precos`, `prod_locais`,
 `prod_apontamentos`, `prod_apontamento_itens`, `prod_atividades`, `prod_programacao`,
-mais as views `vw_prod_producao` (sem valores), `vw_prod_valores` (com valores) e
-`vw_prod_programado` (programado x realizado).
+mais as views `vw_prod_producao` (sem valores), `vw_prod_valores` (com valores),
+`vw_prod_programado` (programado x realizado) e `vw_prod_atividades` (resumo de cada
+atividade: datas pelos lançamentos, realizado, avanço e RUP).
 
 O prefixo existe para conviver com as tabelas da versão anterior desta ferramenta
 (`colaboradores`, `servicos`, `programacao`, `localizacoes`, `fotos`, `config`),
@@ -74,5 +106,5 @@ config.js       URL e chave publicável do Supabase (único arquivo a mudar de p
 app.js          regras, fila offline e acesso ao banco
 sw.js           abre o app sem internet
 manifest.json   instalação na tela inicial do celular
-migracoes/      004 e 005 são deste módulo; 002 e 003 são da versão anterior
+migracoes/      004, 005 e 006 são deste módulo; 002 e 003 são da versão anterior
 ```

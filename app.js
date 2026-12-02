@@ -5,7 +5,10 @@ const $ = id => document.getElementById(id);
 const CFG_KEY = 'vn_cfg', FILA_KEY = 'vn_fila', CACHE_KEY = 'vn_cache';
 let sb = null;
 const S = { papel:'encarregado', nome:'', colab:[], serv:[], loc:[], precos:[], modo:'equipe',
-            sel:new Map(), progSel:new Set() };
+            sel:new Map(), progSel:new Set(),
+            tem006:null,          // banco tem o vinculo automatico (migracao 006)
+            lanc:new Map(),       // lancamentos ja buscados, por atividade
+            abertos:new Set() };  // andares abertos no esquema vertical
 
 /* ---------- utilitarios ---------- */
 const nf = (n,d=2) => (n==null||n===''||isNaN(n)) ? '-' :
@@ -18,6 +21,42 @@ const dmy = s => !s ? '-' : s.slice(8,10)+'/'+s.slice(5,7)+'/'+s.slice(0,4);
 const dow = s => ['dom','seg','ter','qua','qui','sex','sab'][new Date(s+'T12:00:00').getDay()];
 const esc = s => String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const eng = () => S.papel === 'engenharia';
+// erro de tabela/coluna que ainda nao existe no banco (migracao nao rodada)
+const semView = e => /does not exist|não existe|nao existe|schema cache|42P01|42703|PGRST20[02]/i
+  .test((e && (e.message||e.code||'')) + ' ' + (e && e.code || ''));
+const clsSt = s => s==='Em andamento' ? 's-and' : s==='Concluída' ? 's-con'
+                 : s==='Paralisada'  ? 's-par' : '';
+const primeiroNome = n => String(n||'').split(/\s+/).slice(0,2).join(' ');
+const frac = v => v==null||isNaN(v) ? null : Math.max(0, Math.min(1, Number(v)));
+// rotulo curto do andar no esquema vertical
+function rotuloNivel(n){
+  if(n==null || n==='' || isNaN(n)) return '—';
+  n = Number(n);
+  if(n >= 90) return 'COB';
+  if(n === 0)  return 'T';
+  if(n < 0)    return 'S'+Math.abs(n);
+  return n+'º';
+}
+function duracao(a){
+  if(!a.data_inicio) return '-';
+  const fim = a.data_fim_real ? new Date(a.data_fim_real+'T12:00:00') : new Date();
+  const d = Math.floor((fim - new Date(a.data_inicio+'T12:00:00'))/86400000) + 1;
+  return d > 0 ? d + (a.data_fim_real ? ' dias' : ' dias em curso') : '-';
+}
+// completa os campos que a view traz e o cadastro simples nao tem
+function normAtiv(a){
+  const s = S.serv.find(x=>x.id===a.servico_id), l = S.loc.find(x=>x.id===a.local_id);
+  return Object.assign({}, a, {
+    servico_codigo: a.servico_codigo ?? (s ? s.codigo : null),
+    servico:        a.servico        ?? (s ? s.nome : null),
+    unidade:        a.unidade        ?? (s ? s.unidade : ''),
+    local:          a.local          ?? (l ? l.nome : null),
+    torre:          a.torre          ?? (l ? l.torre : null),
+    pavimento:      a.pavimento      ?? (l ? l.pavimento : null),
+    nivel:          a.nivel          ?? (l ? l.nivel : null),
+    local_ordem:    a.local_ordem    ?? (l ? l.ordem : null)
+  });
+}
 
 function toast(msg, erro){
   document.querySelectorAll('.toast').forEach(t=>t.remove());
@@ -99,6 +138,7 @@ async function sincronizar(manual){
     else { if(r.erro) err = r.erro; restam.push(r.erro ? {...p, erro:r.erro} : p); }
   }
   sincronizando = false; setFila(restam);
+  if(ok) S.lanc.clear();
   if(ok) toast(ok + (ok===1 ? ' lançamento enviado' : ' lançamentos enviados'));
   else if(err) toast('Nao enviado: ' + err, true);
   else if(manual) toast('Ainda sem conexão', true);
@@ -168,6 +208,7 @@ async function iniciarApp(){
   $('chip-papel').textContent = eng() ? 'Engenharia' : 'Encarregado';
   document.querySelectorAll('.eng-only').forEach(e=>{ if(!eng()) e.classList.add('hide'); });
 
+  await detectar006();
   await carregarCadastros();
   const h = hojeISO();
   $('f-data').value = h; $('f-data').max = h;
@@ -175,6 +216,21 @@ async function iniciarApp(){
   $('p-mes').value = h.slice(0,7);
   renderColab(); verificarData(); atualizarRateio();
   atualizarBarra(); carregarHoje(); sincronizar();
+}
+
+/* o banco ja tem o vinculo automatico lancamento -> atividade -> semana? */
+async function detectar006(){
+  try {
+    const r = await sb.from('prod_atividades').select('origem').limit(1);
+    S.tem006 = !r.error;
+  } catch(e){ S.tem006 = null; return; }      // sem conexao: nao da para saber
+  if(S.tem006 === false) avisar006();
+}
+function avisar006(){
+  const t = 'Este banco ainda não tem a migração 006. O lançamento não entra sozinho na '
+          + 'atividade nem na Semana, e o esquema vertical fica sem dados. Rode '
+          + 'migracoes/006_atividades_automaticas.sql no SQL Editor do Supabase.';
+  ['a-aviso','o-aviso'].forEach(id => msgBox(id, t));
 }
 
 async function carregarCadastros(){
@@ -207,6 +263,9 @@ async function carregarCadastros(){
   $('p-servico').innerHTML = '<option value="">Todos</option>' + S.serv.map(x=>opt(x.id, x.codigo+' - '+x.nome)).join('');
   $('a-servico').innerHTML = '<option value="">-</option>' + S.serv.map(x=>opt(x.id, x.codigo+' - '+x.nome)).join('');
   $('a-local').innerHTML = '<option value="">-</option>' + S.loc.map(x=>opt(x.id,x.nome)).join('');
+  $('a-filtro-loc').innerHTML = '<option value="">Todos os locais</option>' + S.loc.map(x=>opt(x.id,x.nome)).join('');
+  $('o-servico').innerHTML = '<option value="">Todos os serviços</option>' +
+    S.serv.map(x=>opt(x.id, x.codigo+' - '+x.nome)).join('');
   servicoAtualInfo();
 }
 const servicoSel = () => S.serv.find(x=>String(x.id)===$('f-servico').value);
@@ -227,12 +286,29 @@ document.querySelectorAll('nav button').forEach(b=>{
     document.querySelectorAll('.view').forEach(v=>v.classList.remove('on'));
     $('view-'+b.dataset.view).classList.add('on');
     window.scrollTo(0,0);
-    if(b.dataset.view==='semana') carregarSemana();
-    if(b.dataset.view==='producao') carregarProducao();
-    if(b.dataset.view==='prod_atividades') carregarAtividades();
-    if(b.dataset.view==='cadastros') renderCadastros();
+    const v = b.dataset.view;
+    if(v==='semana') carregarSemana();
+    if(v==='producao') carregarProducao();
+    if(v==='atividades') carregarAtividades();
+    if(v==='obra') carregarObra();
+    if(v==='cadastros') renderCadastros();
   };
 });
+// troca de aba a partir de um botao de dentro de outra tela
+function irPara(view){
+  const b = document.querySelector('nav button[data-view="'+view+'"]');
+  if(b) b.click();
+}
+// "Lancar aqui": abre a aba Lancar com o local (e o servico) ja escolhidos
+function lancarEm(localId, servicoId){
+  if(localId && S.loc.some(l=>String(l.id)===String(localId))) $('f-local').value = localId;
+  if(servicoId && S.serv.some(s=>String(s.id)===String(servicoId))) $('f-servico').value = servicoId;
+  servicoAtualInfo();
+  irPara('lancar');
+  carregarHoje();
+  const l = S.loc.find(x=>String(x.id)===String(localId));
+  if(l) toast('Lançando em ' + l.nome);
+}
 document.querySelectorAll('#c-abas button').forEach(b=>{
   b.onclick = () => {
     document.querySelectorAll('#c-abas button').forEach(x=>x.classList.remove('on'));
@@ -360,8 +436,10 @@ $('b-salvar').onclick = async () => {
     enfileirar(pacote);
     toast('Sem conexão: guardado no aparelho, sobe sozinho quando a internet voltar');
   } else {
-    toast('Lançamento salvo: '+nf(total,3)+' '+s.unidade+' / '+itens.length+' colaborador(es)');
+    toast('Lançamento salvo: '+nf(total,3)+' '+s.unidade+' / '+itens.length+' colaborador(es)'
+          + (S.tem006 === false ? '' : ' | entrou na Semana e na atividade'));
   }
+  S.lanc.clear();                       // a lista de lancamentos da atividade mudou
   S.sel.clear(); $('f-total').value=''; $('f-obs').value='';
   renderColab(); atualizarRateio(); carregarHoje();
 };
@@ -549,7 +627,7 @@ $('p-csv').onclick = () => {
 
 
 /* ---------- SEMANA: programacao e realizado ---------- */
-let PROG = [];
+let PROG = [], PRODSEM = [];
 const diaMs = 86400000;
 function segunda(iso){
   const d = new Date((iso||hojeISO())+'T12:00:00');
@@ -574,12 +652,23 @@ async function carregarSemana(){
     S.loc.map(x=>`<option value="${x.id}">${esc(x.nome)}</option>`).join('');
   $('w-servico').innerHTML = S.serv.map(x=>`<option value="${x.id}">${esc(x.codigo+' - '+x.nome)}</option>`).join('');
   let data=null, error=null;
-  try { const r = await sb.from('vw_prod_programado').select('*')
-          .gte('data',dias[0]).lte('data',dias[5]).order('data');
-        data=r.data; error=r.error; }
+  try {
+    const [p,l] = await Promise.all([
+      sb.from('vw_prod_programado').select('*').gte('data',dias[0]).lte('data',dias[5]).order('data'),
+      sb.from('vw_prod_producao').select('*').gte('data',dias[0]).lte('data',dias[5]).order('data')
+    ]);
+    data = p.data; error = p.error; PRODSEM = (l && l.data) || [];
+  }
   catch(e){ error={message:'Sem conexão. A programação precisa de internet.'}; }
   if(error){ $('w-grade').innerHTML = `<div class="empty">${esc(error.message)}</div>`; return; }
   PROG = data||[]; renderSemana(dias);
+}
+// lancamentos da semana que pertencem a esta linha da programacao
+function lancDaProg(p){
+  return PRODSEM.filter(x => x.data === p.data && x.servico_id === p.servico_id &&
+    (p.local_id == null
+      ? true
+      : (x.local_id != null ? x.local_id === p.local_id : x.local === p.local)));
 }
 $('w-ref').onchange = carregarSemana;
 $('w-hoje').onclick = () => { $('w-ref').value = hojeISO(); carregarSemana(); };
@@ -597,9 +686,13 @@ function renderSemana(dias){
       const real = p.realizado==null ? 'sem apontamento'
         : nf(p.realizado,2)+' '+p.unidade+(at!=null?` <span class="${cor}">(${nf(at*100,0)}% da meta)</span>`:'');
       const rup = (p.realizado>0 && p.hh_realizado>0) ? nf(p.hh_realizado/p.realizado,3)+' Hh/'+p.unidade : '-';
+      const lanc = lancDaProg(p);
+      const nap = new Set(lanc.map(x=>x.apontamento_id)).size;
       return `<div class="prog">
-        <b>${esc(p.servico_codigo)} - ${esc(p.servico)}</b>
-        <div class="sub">${esc(p.local||'Local não informado')}</div>
+        <b>${esc(p.servico_codigo)} - ${esc(p.servico)}
+          ${p.origem==='lancamento'?'<span class="selo">lançado sem programação</span>':''}</b>
+        <div class="sub">${esc(p.local||'Local não informado')}${
+          p.atividade?' &middot; atividade: '+esc(p.atividade):''}</div>
         <div class="row">
           <div><i>Meta</i>${p.meta_quantidade==null?'-':nf(p.meta_quantidade,2)+' '+esc(p.unidade)}</div>
           <div><i>Realizado</i>${real}</div>
@@ -607,13 +700,73 @@ function renderSemana(dias){
           <div><i>RUP do dia</i>${rup}</div>
         </div>
         ${p.observacao?`<div class="sub" style="margin-top:7px">${esc(p.observacao)}</div>`:''}
-        ${eng()?`<div class="acts-b"><button class="btn sec sm" data-prog="${p.programacao_id}">Editar</button></div>`:''}
+        <div class="acts-b">
+          ${nap?`<button class="btn sec sm" data-wlanc="${p.programacao_id}">Lançamentos (${nap})</button>`:''}
+          ${p.atividade_id?`<button class="btn sec sm" data-wativ="${p.local_id||''}">Ver atividade</button>`:''}
+          ${eng()?`<button class="btn sec sm" data-prog="${p.programacao_id}">Editar</button>`:''}
+        </div>
+        <div class="lanc hide" data-wbox="${p.programacao_id}"></div>
       </div>`;
     }).join('') : '<div class="empty" style="padding:14px">Nada programado</div>';
     return `<div class="card dia"><h3>${dow(dia)} - ${dmy(dia)}</h3>${corpo}</div>`;
   }).join('');
   $('w-grade').querySelectorAll('[data-prog]').forEach(b=>
     b.onclick = () => abrirProg(Number(b.dataset.prog)));
+  $('w-grade').querySelectorAll('[data-wlanc]').forEach(b=>{
+    b.onclick = () => {
+      const id = Number(b.dataset.wlanc);
+      const box = $('w-grade').querySelector(`[data-wbox="${id}"]`);
+      const p = PROG.find(x=>x.programacao_id===id);
+      if(!box || !p) return;
+      const abrir = box.classList.contains('hide');
+      box.classList.toggle('hide', !abrir);
+      if(abrir && !box.dataset.pronto){
+        box.innerHTML = htmlLancTabela(lancDaProg(p), p.unidade);
+        box.dataset.pronto = '1';
+      }
+    };
+  });
+  $('w-grade').querySelectorAll('[data-wativ]').forEach(b=>{
+    b.onclick = () => { $('a-filtro').value = ''; $('a-filtro-loc').value = b.dataset.wativ || '';
+      irPara('atividades'); };
+  });
+}
+
+/* tabela de lancamentos: usada na Semana, nas Atividades e no esquema da obra */
+function htmlLancTabela(rows, un){
+  if(!rows || !rows.length) return '<div class="empty">Nenhum lançamento ainda.</div>';
+  const grupos = new Map();
+  rows.forEach(x=>{
+    if(!grupos.has(x.apontamento_id)) grupos.set(x.apontamento_id, {...x, itens:[]});
+    grupos.get(x.apontamento_id).itens.push(x);
+  });
+  const lista = [...grupos.values()].sort((a,b)=> a.data < b.data ? -1 : a.data > b.data ? 1 : 0);
+  const soma = (g,k) => g.itens.reduce((a,b)=>a+Number(b[k]||0),0);
+  const totQ = lista.reduce((a,g)=>a+soma(g,'quantidade'),0);
+  const totH = lista.reduce((a,g)=>a+soma(g,'horas'),0);
+  return `<div class="tw"><table><thead><tr>
+    <th>Data</th><th>Dia</th><th>Local</th><th class="n">Qtd</th>
+    <th class="n">Pessoas</th><th class="n">HH</th><th>Equipe</th></tr></thead><tbody>
+    ${lista.map(g=>`<tr>
+      <td>${dmy(g.data)}</td><td>${dow(g.data)}</td><td>${esc(g.local||'-')}</td>
+      <td class="n">${nf(soma(g,'quantidade'),3)} ${esc(g.unidade||un||'')}</td>
+      <td class="n">${g.itens.length}</td><td class="n">${nf(soma(g,'horas'),1)}</td>
+      <td>${esc(g.itens.map(i=>primeiroNome(i.colaborador)).join(', '))}</td></tr>`).join('')}
+    </tbody><tfoot><tr><td colspan="3">TOTAL</td><td class="n">${nf(totQ,3)}</td>
+    <td></td><td class="n">${nf(totH,1)}</td><td></td></tr></tfoot></table></div>`;
+}
+
+/* lancamentos de uma atividade, buscados sob demanda e guardados em memoria */
+async function lancDaAtividade(id){
+  if(S.lanc.has(id)) return S.lanc.get(id);
+  let r;
+  try { r = await sb.from('vw_prod_producao').select('*').eq('atividade_id', id).order('data'); }
+  catch(e){ return {erro:'Sem conexão para buscar os lançamentos.'}; }
+  if(r.error) return {erro: semView(r.error)
+    ? 'Rode a migração 006 para ver os lançamentos por atividade.' : r.error.message};
+  const out = {rows: r.data||[]};
+  S.lanc.set(id, out);
+  return out;
 }
 
 function pickEquipe(sel){
@@ -677,6 +830,8 @@ $('w-salvar').onclick = async () => {
     horas_previstas: Number($('w-horas').value||8),
     observacao: $('w-obs').value.trim() || null
   };
+  // linha que a engenharia programou deixa de ser "lançado sem programação"
+  if(S.tem006) reg.origem = 'manual';
   if(!reg.data || !reg.servico_id) return toast('Informe o dia e o serviço', true);
   const id = $('w-id').value;
   const { error } = id ? await sb.from('prod_programacao').update(reg).eq('id',Number(id))
@@ -771,50 +926,98 @@ function renderRup(){
 let ATIV = [];
 async function carregarAtividades(){
   let data=null, error=null;
-  try { const r = await sb.from('prod_atividades').select('*')
-          .order('status').order('data_inicio',{ascending:false, nullsFirst:false});
-        data=r.data; error=r.error; }
+  // a view traz inicio e fim pelos lancamentos, avanco e RUP
+  try { const r = await sb.from('vw_prod_atividades').select('*'); data=r.data; error=r.error; }
   catch(e){ error = {message:'Sem conexão. A lista de atividades precisa de internet.'}; }
+  if(error && semView(error)){                 // banco ainda sem a migracao 006
+    avisar006();
+    try { const r = await sb.from('prod_atividades').select('*'); data=r.data; error=r.error; }
+    catch(e){ error = {message:'Sem conexão. A lista de atividades precisa de internet.'}; }
+  }
   if(error) return $('a-lista').innerHTML = `<div class="empty">${esc(error.message)}</div>`;
-  ATIV = data||[]; renderAtividades();
+  ATIV = (data||[]).map(normAtiv);
+  renderAtividades();
 }
 $('a-filtro').onchange = renderAtividades;
+$('a-filtro-loc').onchange = renderAtividades;
+$('a-atualizar').onclick = () => { S.lanc.clear(); carregarAtividades(); };
+
+const ordemSt = {'Em andamento':0, 'Paralisada':1, 'Não iniciada':2, 'Concluída':3};
 function renderAtividades(){
-  const f = $('a-filtro').value;
-  const lista = ATIV.filter(a=>!f || a.status===f);
-  if(!lista.length) return $('a-lista').innerHTML = '<div class="empty">Nenhuma atividade cadastrada.</div>';
-  const cls = s => s==='Em andamento'?'s-and' : s==='Concluída'?'s-con' : s==='Paralisada'?'s-par' : '';
-  const dias = a => {
-    if(!a.data_inicio) return '-';
-    const fim = a.data_fim_real ? new Date(a.data_fim_real+'T12:00:00') : new Date();
-    const d = Math.floor((fim - new Date(a.data_inicio+'T12:00:00'))/86400000) + 1;
-    return d > 0 ? d + (a.data_fim_real?' dias':' dias em curso') : '-';
-  };
-  $('a-lista').innerHTML = lista.map(a=>{
-    const s = S.serv.find(x=>x.id===a.servico_id), l = S.loc.find(x=>x.id===a.local_id);
-    return `<div class="act ${cls(a.status)}">
-      <span class="st">${esc(a.status)}</span>
-      <h4>${esc(a.titulo)}</h4>
-      <div class="sub">${esc(l?l.nome:'Local não informado')}${s?' | '+esc(s.codigo):''}${a.responsavel?' | '+esc(a.responsavel):''}</div>
-      <div class="row">
-        <div><i>Início</i>${dmy(a.data_inicio)}</div>
-        <div><i>Fim previsto</i>${dmy(a.data_fim_prevista)}</div>
-        <div><i>Fim real</i>${dmy(a.data_fim_real)}</div>
-        <div><i>Duração</i>${dias(a)}</div>
-        ${a.quantidade_prevista?`<div><i>Qtd. prevista</i>${nf(a.quantidade_prevista,2)} ${s?esc(s.unidade):''}</div>`:''}
-      </div>
-      ${a.observacao?`<div class="sub" style="margin:9px 0 0">${esc(a.observacao)}</div>`:''}
-      ${eng()?`<div class="acts-b">
-        <button class="btn sec sm" data-ed="${a.id}">Editar</button>
-        <button class="btn sec sm" data-ex="${a.id}">Excluir</button></div>`:''}
-    </div>`;
-  }).join('');
-  $('a-lista').querySelectorAll('[data-ed]').forEach(b=>b.onclick=()=>abrirAtiv(Number(b.dataset.ed)));
-  $('a-lista').querySelectorAll('[data-ex]').forEach(b=>b.onclick=async()=>{
-    if(!confirm('Excluir esta atividade?')) return;
+  const f = $('a-filtro').value, fl = $('a-filtro-loc').value;
+  const lista = ATIV
+    .filter(a => (!f || a.status===f) && (!fl || String(a.local_id)===String(fl)))
+    .sort((a,b) => (ordemSt[a.status]??9) - (ordemSt[b.status]??9)
+      || String(b.ultimo_lancamento||'').localeCompare(String(a.ultimo_lancamento||''))
+      || String(a.titulo||'').localeCompare(String(b.titulo||'')));
+  if(!lista.length) return $('a-lista').innerHTML =
+    '<div class="empty">Nenhuma atividade para este filtro.</div>';
+  $('a-lista').innerHTML = lista.map(cardAtividade).join('');
+  ligarAcoesAtiv($('a-lista'));
+}
+
+function cardAtividade(a){
+  const av = frac(a.avanco), n = Number(a.lancamentos||0);
+  return `<div class="act ${clsSt(a.status)}">
+    <span class="st">${esc(a.status)}</span>
+    <h4>${esc(a.titulo)}${a.origem==='lancamento'?'<span class="selo n">automática</span>':''}</h4>
+    <div class="sub">${esc(a.local||'Local não informado')}${
+      a.servico_codigo?' | '+esc(a.servico_codigo):''}${
+      a.responsavel?' | '+esc(a.responsavel):''}</div>
+    <div class="row">
+      <div><i>Início</i>${dmy(a.data_inicio)}</div>
+      <div><i>Fim previsto</i>${dmy(a.data_fim_prevista)}</div>
+      <div><i>Fim real</i>${dmy(a.data_fim_real)}</div>
+      <div><i>Duração</i>${duracao(a)}</div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <div><i>1º lançamento</i>${dmy(a.primeiro_lancamento)}</div>
+      <div><i>Último lançamento</i>${dmy(a.ultimo_lancamento)}</div>
+      <div><i>Dias lançados</i>${a.dias_lancados ?? '-'}</div>
+      <div><i>Realizado</i>${a.qtd_realizada!=null
+        ? nf(a.qtd_realizada,2)+' '+esc(a.unidade||'') : '-'}</div>
+      ${a.quantidade_prevista?`<div><i>Previsto</i>${nf(a.quantidade_prevista,2)} ${esc(a.unidade||'')}</div>`:''}
+      ${a.rup!=null?`<div><i>RUP</i>${nf(a.rup,3)} Hh/${esc(a.unidade||'un')}</div>`:''}
+    </div>
+    ${av!=null?`<div class="pbw">
+      <div class="pb ${av>=1?'ok':'ac'}"><i style="width:${(av*100).toFixed(0)}%"></i></div>
+      <span class="pct">${nf(av*100,0)}%</span></div>`:''}
+    ${a.observacao?`<div class="sub" style="margin:9px 0 0">${esc(a.observacao)}</div>`:''}
+    <div class="acts-b">
+      ${n?`<button class="btn sec sm" data-vl="${a.id}">Lançamentos (${n})</button>`:''}
+      ${a.local_id?`<button class="btn sec sm" data-lc="${a.local_id}"
+        data-sv="${a.servico_id||''}">Lançar aqui</button>`:''}
+      ${eng()?`<button class="btn sec sm" data-ed="${a.id}">Editar</button>
+      <button class="btn sec sm" data-ex="${a.id}">Excluir</button>`:''}
+    </div>
+    <div class="lanc hide" data-box="${a.id}"></div>
+  </div>`;
+}
+
+// liga os botoes dos cartoes de atividade (vale para a aba Atividades e para a aba Obra)
+function ligarAcoesAtiv(box){
+  box.querySelectorAll('[data-ed]').forEach(b=>b.onclick=()=>abrirAtiv(Number(b.dataset.ed)));
+  box.querySelectorAll('[data-ex]').forEach(b=>b.onclick=async()=>{
+    if(!confirm('Excluir esta atividade? Os lançamentos continuam no banco, sem atividade.')) return;
     const { error } = await sb.from('prod_atividades').delete().eq('id',Number(b.dataset.ex));
     if(error) return toast(error.message, true);
-    toast('Atividade excluída'); carregarAtividades();
+    toast('Atividade excluída'); S.lanc.clear(); carregarAtividades();
+  });
+  box.querySelectorAll('[data-lc]').forEach(b=>b.onclick=()=>
+    lancarEm(b.dataset.lc, b.dataset.sv));
+  box.querySelectorAll('[data-vl]').forEach(b=>b.onclick=async()=>{
+    const id = Number(b.dataset.vl);
+    const alvo = b.closest('.act, .mini').querySelector(`[data-box="${id}"]`);
+    if(!alvo) return;
+    const abrir = alvo.classList.contains('hide');
+    alvo.classList.toggle('hide', !abrir);
+    if(!abrir || alvo.dataset.pronto) return;
+    alvo.innerHTML = '<div class="carregando">Buscando lançamentos...</div>';
+    const a = ATIV.concat(OBRA).find(x=>x.id===id) || {};
+    const o = await lancDaAtividade(id);
+    alvo.innerHTML = o.erro ? `<div class="empty">${esc(o.erro)}</div>`
+                            : htmlLancTabela(o.rows, a.unidade);
+    if(!o.erro) alvo.dataset.pronto = '1';
   });
 }
 function abrirAtiv(id){
@@ -847,6 +1050,177 @@ $('a-salvar').onclick = async () => {
   if(error) return toast(error.message, true);
   toast('Atividade salva'); $('a-form').classList.add('hide'); carregarAtividades();
 };
+
+/* ---------- OBRA: esquema vertical dos locais ---------- */
+let OBRA = [];
+async function carregarObra(){
+  let data=null, error=null;
+  try { const r = await sb.from('vw_prod_atividades').select('*'); data=r.data; error=r.error; }
+  catch(e){ error = {message:'Sem conexão. O esquema da obra precisa de internet.'}; }
+  if(error){
+    $('o-kpis').innerHTML = '';
+    if(semView(error)){
+      avisar006();
+      return $('o-predio').innerHTML =
+        '<div class="empty">Rode a migração 006 para montar o esquema vertical.</div>';
+    }
+    return $('o-predio').innerHTML = `<div class="empty">${esc(error.message)}</div>`;
+  }
+  OBRA = (data||[]).map(normAtiv);
+  renderObra();
+}
+$('o-atualizar').onclick = () => { S.lanc.clear(); carregarObra(); };
+$('o-servico').onchange = renderObra;
+$('o-modo').onchange = renderObra;
+$('o-abrir-tudo').onclick = () => { S.abertos = new Set(S.loc.map(l=>l.id)); renderObra(); };
+$('o-fechar-tudo').onclick = () => { S.abertos.clear(); renderObra(); };
+
+// media do avanco do andar; sem quantidade prevista, usa a proporcao de concluidas
+function avancoDoAndar(lista){
+  const comAvanco = lista.map(a=>frac(a.avanco)).filter(v=>v!=null);
+  if(comAvanco.length) return comAvanco.reduce((a,b)=>a+b,0)/comAvanco.length;
+  if(!lista.length) return null;
+  return lista.filter(a=>a.status==='Concluída').length / lista.length;
+}
+function statusDoAndar(lista){
+  if(!lista.length) return 'st-vazio';
+  if(lista.some(a=>a.status==='Paralisada')) return 'st-par';
+  if(lista.some(a=>a.status==='Em andamento')) return 'st-and';
+  if(lista.every(a=>a.status==='Concluída')) return 'st-con';
+  return '';
+}
+
+function renderObra(){
+  if(!S.loc.length) return $('o-predio').innerHTML =
+    '<div class="empty">Cadastre os locais em Cadastros &gt; Locais para montar o esquema.</div>';
+
+  const fs = $('o-servico').value, modo = $('o-modo').value;
+  const ativ = OBRA.filter(a => (!fs || String(a.servico_id)===fs)
+                             && (modo==='tudo' || a.status!=='Concluída'));
+
+  const porLocal = new Map();
+  ativ.forEach(a=>{
+    const k = a.local_id ?? 0;
+    if(!porLocal.has(k)) porLocal.set(k, []);
+    porLocal.get(k).push(a);
+  });
+
+  // KPIs do que esta sendo mostrado
+  const emAnd = ativ.filter(a=>a.status==='Em andamento').length;
+  const conc  = ativ.filter(a=>a.status==='Concluída').length;
+  const par   = ativ.filter(a=>a.status==='Paralisada').length;
+  $('o-kpis').innerHTML = `
+    <div class="kpi"><span>Atividades</span><b>${ativ.length}</b>
+      <small>em ${porLocal.size} local(is)</small></div>
+    <div class="kpi ac"><span>Em andamento</span><b>${emAnd}</b></div>
+    <div class="kpi"><span>Paralisadas</span><b>${par}</b></div>
+    <div class="kpi"><span>Concluídas</span><b>${conc}</b></div>`;
+
+  // agrupa os locais por torre; quem nao tem torre fica no fim
+  const torres = new Map();
+  S.loc.forEach(l=>{
+    const t = (l.torre||'').trim() || '—';
+    if(!torres.has(t)) torres.set(t, []);
+    torres.get(t).push(l);
+  });
+  const nomes = [...torres.keys()].sort((a,b)=>
+    a==='—' ? 1 : b==='—' ? -1 : a.localeCompare(b,'pt-BR'));
+
+  $('o-predio').innerHTML = nomes.map(t=>{
+    // de cima para baixo: nivel maior primeiro; sem nivel, pela ordem do cadastro
+    const andares = torres.get(t).slice().sort((a,b)=>{
+      const na = a.nivel==null||a.nivel==='' ? null : Number(a.nivel);
+      const nb = b.nivel==null||b.nivel==='' ? null : Number(b.nivel);
+      if(na!=null && nb!=null) return nb-na;
+      if(na!=null) return -1;
+      if(nb!=null) return 1;
+      return (b.ordem||0)-(a.ordem||0);
+    });
+    const nAtiv = andares.reduce((a,l)=>a+(porLocal.get(l.id)||[]).length, 0);
+    const corpo = andares.map(l=>{
+      const lista = porLocal.get(l.id) || [];
+      const av = avancoDoAndar(lista), st = statusDoAndar(lista);
+      const aberto = S.abertos.has(l.id);
+      const resumo = lista.length
+        ? lista.length + (lista.length===1?' atividade':' atividades')
+          + (st==='st-and' ? ' · em andamento' : st==='st-par' ? ' · paralisada' :
+             st==='st-con' ? ' · concluído' : '')
+        : 'sem atividade';
+      // "1º pavimento - Torre A" vira "1º pavimento": a torre ja esta no cabecalho
+      const curto = String(l.nome).replace(/\s*[-–]\s*torre\s+\S+\s*$/i,'').trim() || l.nome;
+      return `<div class="andar ${st} ${aberto?'on':''}" data-andar="${l.id}">
+        <button class="andar-ln" data-toggle="${l.id}">
+          <span class="nv">${esc(rotuloNivel(l.nivel))}</span>
+          <span class="nm"><b>${esc(curto)}</b><small>${esc(resumo)}</small></span>
+          <span class="pbw">
+            <span class="pb ${av!=null&&av>=1?'ok':'ac'}"
+              ><i style="width:${av==null?0:(av*100).toFixed(0)}%"></i></span>
+          </span>
+          <span class="pct">${av==null?'-':nf(av*100,0)+'%'}</span>
+          <span class="chev">&#9662;</span>
+        </button>
+        <div class="andar-det">
+          <div class="sub" style="color:var(--muted);font-size:12px;padding-top:9px">${esc(l.nome)}</div>
+          ${lista.length ? lista
+              .slice().sort((a,b)=>(ordemSt[a.status]??9)-(ordemSt[b.status]??9))
+              .map(miniAtividade).join('')
+            : '<div class="empty" style="padding:16px">Nenhuma atividade neste local.</div>'}
+          <div class="acts-b" style="margin-top:11px">
+            <button class="btn sec sm" data-lc="${l.id}" data-sv="">Lançar neste local</button>
+            <button class="btn sec sm" data-vloc="${l.id}">Abrir nas Atividades</button>
+          </div>
+        </div>
+      </div>`;
+    }).join('');
+    return `<div class="torre">
+      <h3>${t==='—' ? 'Outros locais' : 'Torre '+esc(t)}
+        <small>${andares.length} local(is) · ${nAtiv} atividade(s)</small></h3>
+      ${corpo}</div>`;
+  }).join('');
+
+  const box = $('o-predio');
+  box.querySelectorAll('[data-toggle]').forEach(b=>{
+    b.onclick = () => {
+      const id = Number(b.dataset.toggle);
+      const el = box.querySelector(`[data-andar="${id}"]`);
+      if(!el) return;
+      const abrir = !el.classList.contains('on');
+      el.classList.toggle('on', abrir);
+      abrir ? S.abertos.add(id) : S.abertos.delete(id);
+    };
+  });
+  box.querySelectorAll('[data-vloc]').forEach(b=>{
+    b.onclick = () => { $('a-filtro').value = ''; $('a-filtro-loc').value = b.dataset.vloc;
+      irPara('atividades'); };
+  });
+  ligarAcoesAtiv(box);
+}
+
+function miniAtividade(a){
+  const av = frac(a.avanco), n = Number(a.lancamentos||0);
+  return `<div class="mini ${clsSt(a.status)}">
+    <span class="st">${esc(a.status)}</span>
+    <b>${a.servico_codigo?esc(a.servico_codigo)+' · ':''}${esc(a.titulo)}</b>
+    <div class="row">
+      <div><i>Início</i>${dmy(a.data_inicio)}</div>
+      <div><i>Último lanç.</i>${dmy(a.ultimo_lancamento)}</div>
+      <div><i>Fim previsto</i>${dmy(a.data_fim_prevista)}</div>
+      <div><i>Fim real</i>${dmy(a.data_fim_real)}</div>
+      <div><i>Realizado</i>${a.qtd_realizada!=null
+        ? nf(a.qtd_realizada,2)+' '+esc(a.unidade||'') : '-'}</div>
+      ${a.quantidade_prevista?`<div><i>Previsto</i>${nf(a.quantidade_prevista,2)} ${esc(a.unidade||'')}</div>`:''}
+      ${a.rup!=null?`<div><i>RUP</i>${nf(a.rup,3)}</div>`:''}
+    </div>
+    ${av!=null?`<div class="pbw">
+      <div class="pb ${av>=1?'ok':'ac'}"><i style="width:${(av*100).toFixed(0)}%"></i></div>
+      <span class="pct">${nf(av*100,0)}%</span></div>`:''}
+    <div class="acts-b">
+      ${n?`<button class="btn sec sm" data-vl="${a.id}">Lançamentos (${n})</button>`:''}
+      <button class="btn sec sm" data-lc="${a.local_id||''}" data-sv="${a.servico_id||''}">Lançar aqui</button>
+    </div>
+    <div class="lanc hide" data-box="${a.id}"></div>
+  </div>`;
+}
 
 /* ---------- CADASTROS ---------- */
 function renderCadastros(){ tabColab(); tabServ(); tabLoc(); }
@@ -893,17 +1267,23 @@ function tabServ(){
   if(e) ligarSalvarServ();
 }
 function tabLoc(){
-  const e = eng();
+  const e = eng(), nv = S.tem006 !== false;     // coluna nivel so existe depois da migracao 006
   $('cl-tab').innerHTML = `<div class="tw"><table><thead><tr>
-    <th>Local / frente</th><th>Torre</th><th>Pavimento</th><th class="n">Ordem</th>${e?'<th></th>':''}
+    <th>Local / frente</th><th>Torre</th><th>Pavimento</th>
+    ${nv?'<th class="n">Nível</th>':''}<th class="n">Ordem</th>${e?'<th></th>':''}
     </tr></thead><tbody>
     ${S.loc.map(l=>`<tr data-id="${l.id}">
       <td>${e?inp('text','nome',esc(l.nome)):esc(l.nome)}</td>
       <td>${e?inp('text','torre',esc(l.torre),'style="max-width:68px"'):esc(l.torre||'-')}</td>
       <td>${e?inp('text','pavimento',esc(l.pavimento),'style="max-width:88px"'):esc(l.pavimento||'-')}</td>
+      ${nv?`<td class="n">${e?inp('number','nivel',l.nivel,'step="1" style="max-width:72px"')
+        :(l.nivel??'-')}</td>`:''}
       <td class="n">${e?inp('number','ordem',l.ordem):l.ordem}</td>
       ${e?'<td><button class="btn sm" data-sv="1">Salvar</button></td>':''}</tr>`).join('')}
-    </tbody></table></div>`;
+    </tbody></table></div>
+    ${nv?`<div class="fld"><div class="hint">Nível ordena o esquema vertical da aba Obra:
+      0 é o térreo, 1 o primeiro pavimento, -1 o subsolo, 90 a cobertura. Deixe vazio em
+      periferia, canteiro e áreas que não entram na pilha de andares.</div></div>`:''}`;
   if(e) ligarSalvar('cl-tab','prod_locais', carregarCadastros);
 }
 function lerLinha(tr){

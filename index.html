@@ -210,7 +210,12 @@
         <option>Não iniciada</option><option>Em andamento</option>
         <option>Paralisada</option><option>Concluída</option>
       </select>
+      <select id="a-filtro-loc" style="padding:9px 11px;border:1px solid var(--line-2);border-radius:8px">
+        <option value="">Todos os locais</option>
+      </select>
+      <button class="btn sec sm" id="a-atualizar">Atualizar</button>
     </div>
+    <div id="a-aviso"></div>
     <div class="card hide" id="a-form">
       <h3 id="a-form-tit">Nova atividade</h3>
       <input type="hidden" id="a-id">
@@ -235,6 +240,37 @@
       </div>
     </div>
     <div class="acts" id="a-lista"></div>
+  </section>
+
+  <!-- ---------- OBRA: esquema vertical ---------- -->
+  <section class="view" id="view-obra">
+    <div class="view-head"><h2>Obra</h2><p>Esquema vertical por torre</p></div>
+    <div id="o-aviso"></div>
+    <div class="card">
+      <div class="grid g2">
+        <div class="fld"><label>Serviço</label>
+          <select id="o-servico"><option value="">Todos os serviços</option></select></div>
+        <div class="fld"><label>Mostrar</label>
+          <select id="o-modo">
+            <option value="aberto">Atividades em aberto</option>
+            <option value="tudo">Todas as atividades</option>
+          </select></div>
+      </div>
+      <div class="btn-row" style="margin-top:12px">
+        <button class="btn sec sm" id="o-atualizar">Atualizar</button>
+        <button class="btn sec sm" id="o-abrir-tudo">Abrir todos os andares</button>
+        <button class="btn sec sm" id="o-fechar-tudo">Fechar todos</button>
+      </div>
+      <div class="legenda" id="o-legenda">
+        <span><i class="lg st-nao"></i>Não iniciada</span>
+        <span><i class="lg st-and"></i>Em andamento</span>
+        <span><i class="lg st-par"></i>Paralisada</span>
+        <span><i class="lg st-con"></i>Concluída</span>
+        <span><i class="lg st-vazio"></i>Sem atividade</span>
+      </div>
+    </div>
+    <div class="kpis" id="o-kpis"></div>
+    <div id="o-predio"></div>
   </section>
 
   <!-- ---------- CADASTROS ---------- -->
@@ -265,6 +301,7 @@
   <button data-view="semana"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Semana</button>
   <button data-view="producao"><svg viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg>Produção</button>
   <button data-view="atividades"><svg viewBox="0 0 24 24"><path d="M9 11l3 3 7-7"/><path d="M20 12v7a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2h9"/></svg>Atividades</button>
+  <button data-view="obra"><svg viewBox="0 0 24 24"><path d="M4 21V7l8-4 8 4v14"/><path d="M4 11h16M4 16h16"/><path d="M10 21v-4h4v4"/></svg>Obra</button>
   <button data-view="cadastros"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.6 1.6 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.6 1.6 0 00-2.7 1.1V21a2 2 0 11-4 0v-.1A1.6 1.6 0 007.5 19l-.1.1a2 2 0 11-2.8-2.8l.1-.1A1.6 1.6 0 003 13.6H3a2 2 0 110-4h.1A1.6 1.6 0 004.6 7.5l-.1-.1a2 2 0 112.8-2.8l.1.1a1.6 1.6 0 002.7-1.1V3a2 2 0 114 0v.1a1.6 1.6 0 002.7 1.1l.1-.1a2 2 0 112.8 2.8l-.1.1a1.6 1.6 0 001.1 2.7H21a2 2 0 110 4h-.1a1.6 1.6 0 00-1.5 1.3z"/></svg>Cadastros</button>
 </nav>
 </div>
