@@ -7,8 +7,8 @@ Obra Villa Ninita (Poço da Panela, Recife/PE — Rio Ave).
 ## Como usar
 
 1. **Banco:** Supabase > SQL Editor > rode, nesta ordem,
-   `migracoes/004_producao_valores.sql`, `migracoes/005_programacao_rup.sql` e
-   `migracoes/006_atividades_automaticas.sql`.
+   `migracoes/004_producao_valores.sql`, `migracoes/005_programacao_rup.sql`,
+   `migracoes/006_atividades_automaticas.sql` e `migracoes/007_locais_torre_nivel.sql`.
    Pode rodar de novo quando quiser: não duplicam dados. Sem a 006 o app continua
    funcionando, mas avisa na tela que o vínculo automático está desligado.
 2. **Seu login:** crie o usuário em Authentication > Users e rode, trocando o e-mail:
@@ -56,9 +56,38 @@ mostra o andar, quantas atividades existem ali, a barra de avanço e a cor do st
 Tocando na faixa, abrem-se as atividades daquele andar com início, último lançamento,
 fim previsto, fim real, realizado, avanço, RUP, os lançamentos e um atalho para lançar ali.
 
+A aba tem duas visões: **Esquema por torre** (a pilha, para olhar rápido) e
+**Tabela por local** (início, 1º e último lançamento, fim previsto, realizado e avanço
+de todas as atividades, agrupadas por andar — é a visão que imprime bem para reunião).
+
+### Como o avanço do andar é calculado
+
+O lançamento **acumula por local e serviço**: cada apontamento soma no total daquela
+atividade, que é a dupla serviço + local. O avanço de uma atividade é
+`realizado ÷ quantidade prevista`. O avanço do andar segue esta ordem:
+
+1. se alguma atividade do andar tem quantidade prevista, o andar mostra a **média**
+   dessas atividades — quem não tem previsto fica de fora da conta;
+2. sem nenhum previsto, mas com atividade concluída, usa `concluídas ÷ total`;
+3. sem base nenhuma, mostra **"-"**, não 0%. Zero por cento diria que nada andou,
+   e não é verdade: só não há contra o que comparar.
+
+Por isso a porcentagem muda de duas formas ao longo do tempo: sobe quando entra
+lançamento (o numerador cresce) e **muda de patamar quando você cadastra ou corrige a
+quantidade prevista** (o denominador muda).
+
+Hoje a média é simples: um serviço pequeno pesa igual a um grande. Quando a EAP trouxer
+o quantitativo por pavimento, o certo é trocar por **média ponderada** — o peso natural
+em obra é o homem-hora previsto de cada serviço (quantidade prevista × RUP de
+referência), que é o que aproxima o avanço físico do avanço de prazo.
+
 A ordem da pilha vem da coluna **nível** de cada local (Cadastros > Locais):
 `0` térreo, `1` primeiro pavimento, `-1` subsolo, `90` cobertura. Local sem nível
 (periferia, canteiro) fica fora da pilha, no grupo *Outros locais*.
+
+A torre e o nível valem pela coluna do cadastro; se ela estiver vazia, o app lê do nome
+do local ("2º pavimento - Torre BC"). A migração 007 preenche as colunas a partir do nome
+de uma vez, para o cadastro ficar coerente com a tela.
 
 ## Funciona sem internet
 
@@ -121,7 +150,7 @@ config.js       URL e chave publicável do Supabase (único arquivo a mudar de p
 app.js          regras, fila offline e acesso ao banco
 sw.js           abre o app sem internet
 manifest.json   instalação na tela inicial do celular
-migracoes/      004, 005 e 006 são deste módulo; 002 e 003 são da versão anterior
+migracoes/      004 a 007 são deste módulo; 002 e 003 são da versão anterior
 testes/         teste da interface e o Supabase falso que ele usa
 OPERACAO.md     o que fazer quando algo quebra, como desfazer e como fazer backup
 ```

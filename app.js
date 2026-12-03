@@ -8,7 +8,8 @@ const S = { papel:'encarregado', nome:'', colab:[], serv:[], loc:[], precos:[], 
             sel:new Map(), progSel:new Set(),
             tem006:null,          // banco tem o vinculo automatico (migracao 006)
             lanc:new Map(),       // lancamentos ja buscados, por atividade
-            abertos:new Set() };  // andares abertos no esquema vertical
+            abertos:new Set(),    // andares abertos no esquema vertical
+            obraVisao:'esquema' };// aba Obra: 'esquema' (pilha) ou 'tabela'
 
 /* ---------- utilitarios ---------- */
 const nf = (n,d=2) => (n==null||n===''||isNaN(n)) ? '-' :
@@ -28,6 +29,27 @@ const clsSt = s => s==='Em andamento' ? 's-and' : s==='Concluída' ? 's-con'
                  : s==='Paralisada'  ? 's-par' : '';
 const primeiroNome = n => String(n||'').split(/\s+/).slice(0,2).join(' ');
 const frac = v => v==null||isNaN(v) ? null : Math.max(0, Math.min(1, Number(v)));
+/* A torre e o andar valem pela coluna do cadastro; se ela estiver vazia,
+   leem-se do proprio nome do local ("2º pavimento - Torre BC"). Assim o
+   esquema monta certo mesmo com o cadastro pela metade. */
+function torreDoLocal(l){
+  const col = (l.torre||'').trim();
+  if(col) return col;
+  const m = String(l.nome||'').match(/torre\s+([A-Za-zÀ-ÿ0-9]+)\s*$/i);
+  return m ? m[1].toUpperCase() : '';
+}
+function nivelDoLocal(l){
+  if(l.nivel != null && l.nivel !== '' && !isNaN(l.nivel)) return Number(l.nivel);
+  const txt = ((l.pavimento||'') + ' ' + (l.nome||'')).toLowerCase();
+  if(/subsolo/.test(txt)) return -1;
+  if(/t[ée]rreo/.test(txt)) return 0;
+  if(/cobert/.test(txt))   return 90;
+  const m = txt.match(/(-?\d+)\s*[ºo°]?\s*(pav|and)/) || txt.match(/^\s*(-?\d+)\s*[ºo°]/);
+  return m ? Number(m[1]) : null;
+}
+// nome do andar sem repetir a torre, que ja esta no cabecalho
+const nomeCurto = l => String(l.nome||'').replace(/\s*[-–]\s*torre\s+\S+\s*$/i,'').trim() || l.nome;
+
 // rotulo curto do andar no esquema vertical
 function rotuloNivel(n){
   if(n==null || n==='' || isNaN(n)) return '—';
@@ -1074,13 +1096,35 @@ $('o-servico').onchange = renderObra;
 $('o-modo').onchange = renderObra;
 $('o-abrir-tudo').onclick = () => { S.abertos = new Set(S.loc.map(l=>l.id)); renderObra(); };
 $('o-fechar-tudo').onclick = () => { S.abertos.clear(); renderObra(); };
+$('o-imprimir').onclick = () => window.print();
+document.querySelectorAll('#o-visao button').forEach(b=>{
+  b.onclick = () => {
+    document.querySelectorAll('#o-visao button').forEach(x=>x.classList.remove('on'));
+    b.classList.add('on');
+    S.obraVisao = b.dataset.visao;
+    const sub = document.querySelector('#view-obra .view-head p');
+    if(sub) sub.textContent = S.obraVisao==='tabela'
+      ? 'Início e fim das atividades, por local' : 'Esquema vertical por torre';
+    // na tabela, todo andar aparece aberto; o esquema guarda o que voce abriu
+    renderObra();
+  };
+});
 
-// media do avanco do andar; sem quantidade prevista, usa a proporcao de concluidas
+/* Avanço do andar, nesta ordem:
+   1. se alguma atividade do andar tem quantidade prevista, o avanço é a média
+      dessas atividades (quem não tem previsto fica fora da conta);
+   2. sem nenhum previsto, mas com atividade concluída, usa concluídas ÷ total;
+   3. sem base nenhuma devolve nulo, e a tela mostra "-" em vez de 0% — zero por
+      cento daria a impressão errada de que nada andou no andar.
+   Média simples: dois serviços pesam igual, do menor ao maior. Quando a EAP
+   trouxer o quantitativo, troque por média ponderada (ver README). */
 function avancoDoAndar(lista){
-  const comAvanco = lista.map(a=>frac(a.avanco)).filter(v=>v!=null);
-  if(comAvanco.length) return comAvanco.reduce((a,b)=>a+b,0)/comAvanco.length;
+  const com = lista.map(a=>frac(a.avanco)).filter(v=>v!=null);
+  if(com.length) return {pct: com.reduce((a,b)=>a+b,0)/com.length, base:'previsto', n:com.length};
   if(!lista.length) return null;
-  return lista.filter(a=>a.status==='Concluída').length / lista.length;
+  const conc = lista.filter(a=>a.status==='Concluída').length;
+  if(conc) return {pct: conc/lista.length, base:'concluidas', n:lista.length};
+  return null;
 }
 function statusDoAndar(lista){
   if(!lista.length) return 'st-vazio';
@@ -1089,94 +1133,54 @@ function statusDoAndar(lista){
   if(lista.every(a=>a.status==='Concluída')) return 'st-con';
   return '';
 }
+// de cima para baixo: nivel maior primeiro; sem nivel, pela ordem do cadastro
+function ordenaAndar(a,b){
+  const na = nivelDoLocal(a), nb = nivelDoLocal(b);
+  if(na!=null && nb!=null) return nb-na;
+  if(na!=null) return -1;
+  if(nb!=null) return 1;
+  return (b.ordem||0)-(a.ordem||0);
+}
 
-function renderObra(){
-  if(!S.loc.length) return $('o-predio').innerHTML =
-    '<div class="empty">Cadastre os locais em Cadastros &gt; Locais para montar o esquema.</div>';
-
+// o que as duas visões da aba Obra precisam, já filtrado e agrupado
+function dadosObra(){
   const fs = $('o-servico').value, modo = $('o-modo').value;
   const ativ = OBRA.filter(a => (!fs || String(a.servico_id)===fs)
                              && (modo==='tudo' || a.status!=='Concluída'));
-
   const porLocal = new Map();
   ativ.forEach(a=>{
     const k = a.local_id ?? 0;
     if(!porLocal.has(k)) porLocal.set(k, []);
     porLocal.get(k).push(a);
   });
-
-  // KPIs do que esta sendo mostrado
-  const emAnd = ativ.filter(a=>a.status==='Em andamento').length;
-  const conc  = ativ.filter(a=>a.status==='Concluída').length;
-  const par   = ativ.filter(a=>a.status==='Paralisada').length;
-  $('o-kpis').innerHTML = `
-    <div class="kpi"><span>Atividades</span><b>${ativ.length}</b>
-      <small>em ${porLocal.size} local(is)</small></div>
-    <div class="kpi ac"><span>Em andamento</span><b>${emAnd}</b></div>
-    <div class="kpi"><span>Paralisadas</span><b>${par}</b></div>
-    <div class="kpi"><span>Concluídas</span><b>${conc}</b></div>`;
-
-  // agrupa os locais por torre; quem nao tem torre fica no fim
   const torres = new Map();
   S.loc.forEach(l=>{
-    const t = (l.torre||'').trim() || '—';
+    const t = torreDoLocal(l) || '—';
     if(!torres.has(t)) torres.set(t, []);
     torres.get(t).push(l);
   });
   const nomes = [...torres.keys()].sort((a,b)=>
     a==='—' ? 1 : b==='—' ? -1 : a.localeCompare(b,'pt-BR'));
+  nomes.forEach(t => torres.set(t, torres.get(t).slice().sort(ordenaAndar)));
+  return {ativ, porLocal, torres, nomes};
+}
 
-  $('o-predio').innerHTML = nomes.map(t=>{
-    // de cima para baixo: nivel maior primeiro; sem nivel, pela ordem do cadastro
-    const andares = torres.get(t).slice().sort((a,b)=>{
-      const na = a.nivel==null||a.nivel==='' ? null : Number(a.nivel);
-      const nb = b.nivel==null||b.nivel==='' ? null : Number(b.nivel);
-      if(na!=null && nb!=null) return nb-na;
-      if(na!=null) return -1;
-      if(nb!=null) return 1;
-      return (b.ordem||0)-(a.ordem||0);
-    });
-    const nAtiv = andares.reduce((a,l)=>a+(porLocal.get(l.id)||[]).length, 0);
-    const corpo = andares.map(l=>{
-      const lista = porLocal.get(l.id) || [];
-      const av = avancoDoAndar(lista), st = statusDoAndar(lista);
-      const aberto = S.abertos.has(l.id);
-      const resumo = lista.length
-        ? lista.length + (lista.length===1?' atividade':' atividades')
-          + (st==='st-and' ? ' · em andamento' : st==='st-par' ? ' · paralisada' :
-             st==='st-con' ? ' · concluído' : '')
-        : 'sem atividade';
-      // "1º pavimento - Torre A" vira "1º pavimento": a torre ja esta no cabecalho
-      const curto = String(l.nome).replace(/\s*[-–]\s*torre\s+\S+\s*$/i,'').trim() || l.nome;
-      return `<div class="andar ${st} ${aberto?'on':''}" data-andar="${l.id}">
-        <button class="andar-ln" data-toggle="${l.id}">
-          <span class="nv">${esc(rotuloNivel(l.nivel))}</span>
-          <span class="nm"><b>${esc(curto)}</b><small>${esc(resumo)}</small></span>
-          <span class="pbw">
-            <span class="pb ${av!=null&&av>=1?'ok':'ac'}"
-              ><i style="width:${av==null?0:(av*100).toFixed(0)}%"></i></span>
-          </span>
-          <span class="pct">${av==null?'-':nf(av*100,0)+'%'}</span>
-          <span class="chev">&#9662;</span>
-        </button>
-        <div class="andar-det">
-          <div class="sub" style="color:var(--muted);font-size:12px;padding-top:9px">${esc(l.nome)}</div>
-          ${lista.length ? lista
-              .slice().sort((a,b)=>(ordemSt[a.status]??9)-(ordemSt[b.status]??9))
-              .map(miniAtividade).join('')
-            : '<div class="empty" style="padding:16px">Nenhuma atividade neste local.</div>'}
-          <div class="acts-b" style="margin-top:11px">
-            <button class="btn sec sm" data-lc="${l.id}" data-sv="">Lançar neste local</button>
-            <button class="btn sec sm" data-vloc="${l.id}">Abrir nas Atividades</button>
-          </div>
-        </div>
-      </div>`;
-    }).join('');
-    return `<div class="torre">
-      <h3>${t==='—' ? 'Outros locais' : 'Torre '+esc(t)}
-        <small>${andares.length} local(is) · ${nAtiv} atividade(s)</small></h3>
-      ${corpo}</div>`;
-  }).join('');
+function renderObra(){
+  if(!S.loc.length) return $('o-predio').innerHTML =
+    '<div class="empty">Cadastre os locais em Cadastros &gt; Locais para montar o esquema.</div>';
+  const d = dadosObra();
+
+  const emAnd = d.ativ.filter(a=>a.status==='Em andamento').length;
+  const conc  = d.ativ.filter(a=>a.status==='Concluída').length;
+  const par   = d.ativ.filter(a=>a.status==='Paralisada').length;
+  $('o-kpis').innerHTML = `
+    <div class="kpi"><span>Atividades</span><b>${d.ativ.length}</b>
+      <small>em ${d.porLocal.size} local(is)</small></div>
+    <div class="kpi ac"><span>Em andamento</span><b>${emAnd}</b></div>
+    <div class="kpi"><span>Paralisadas</span><b>${par}</b></div>
+    <div class="kpi"><span>Concluídas</span><b>${conc}</b></div>`;
+
+  $('o-predio').innerHTML = S.obraVisao === 'tabela' ? htmlTabelaObra(d) : htmlEsquemaObra(d);
 
   const box = $('o-predio');
   box.querySelectorAll('[data-toggle]').forEach(b=>{
@@ -1194,6 +1198,115 @@ function renderObra(){
       irPara('atividades'); };
   });
   ligarAcoesAtiv(box);
+}
+
+/* ---------- visão 1: pilha de andares ---------- */
+function htmlEsquemaObra(d){
+  return d.nomes.map(t=>{
+    const andares = d.torres.get(t);
+    const nAtiv = andares.reduce((a,l)=>a+(d.porLocal.get(l.id)||[]).length, 0);
+    const corpo = andares.map(l=>{
+      const lista = d.porLocal.get(l.id) || [];
+      const av = avancoDoAndar(lista), st = statusDoAndar(lista);
+      const aberto = S.abertos.has(l.id);
+      const resumo = lista.length
+        ? lista.length + (lista.length===1?' atividade':' atividades')
+          + (st==='st-and' ? ' · em andamento' : st==='st-par' ? ' · paralisada' :
+             st==='st-con' ? ' · concluído' : '')
+          + (av ? '' : ' · sem previsto')
+        : 'sem atividade';
+      return `<div class="andar ${st} ${aberto?'on':''}" data-andar="${l.id}">
+        <button class="andar-ln" data-toggle="${l.id}">
+          <span class="nv">${esc(rotuloNivel(nivelDoLocal(l)))}</span>
+          <span class="nm"><b>${esc(nomeCurto(l))}</b><small>${esc(resumo)}</small></span>
+          <span class="pbw">
+            <span class="pb ${av && av.pct>=1?'ok':'ac'}"
+              ><i style="width:${av?(av.pct*100).toFixed(0):0}%"></i></span>
+          </span>
+          <span class="pct">${av ? nf(av.pct*100,0)+'%' : '-'}</span>
+          <span class="chev">&#9662;</span>
+        </button>
+        <div class="andar-det">
+          <div class="sub" style="color:var(--muted);font-size:12px;padding-top:9px">
+            ${esc(l.nome)}${av && av.base==='concluidas'
+              ? ' &middot; avanço pelas atividades concluídas, ainda sem quantidade prevista' : ''}
+            ${lista.length && !av ? ' &middot; sem quantidade prevista: cadastre em Atividades &gt; Editar para medir o avanço' : ''}</div>
+          ${lista.length ? htmlResumoLocal(lista) + lista.slice()
+              .sort((a,b)=>(ordemSt[a.status]??9)-(ordemSt[b.status]??9))
+              .map(miniAtividade).join('')
+            : '<div class="empty" style="padding:16px">Nenhuma atividade neste local.</div>'}
+          <div class="acts-b" style="margin-top:11px">
+            <button class="btn sec sm" data-lc="${l.id}" data-sv="">Lançar neste local</button>
+            <button class="btn sec sm" data-vloc="${l.id}">Abrir nas Atividades</button>
+          </div>
+        </div>
+      </div>`;
+    }).join('');
+    return `<div class="torre">
+      <h3>${t==='—' ? 'Outros locais' : 'Torre '+esc(t)}
+        <small>${andares.length} local(is) · ${nAtiv} atividade(s)</small></h3>
+      ${corpo}</div>`;
+  }).join('');
+}
+
+// "Chapisco - 2º pavimento - Torre A" dentro do grupo "2º pavimento" vira "Chapisco"
+function tituloCurto(a, l){
+  let t = String(a.titulo||'');
+  if(l && l.nome) t = t.replace(new RegExp('\\s*[-–]\\s*' +
+    l.nome.replace(/[.*+?^${}()|[\]\\]/g,'\\$&') + '\\s*$', 'i'), '');
+  return t.trim() || a.titulo;
+}
+
+// início e fim de todas as atividades do andar, em tabela
+function htmlResumoLocal(lista){
+  return `<div class="lanc" style="border-top:0;padding-top:10px"><div class="tw"><table><thead><tr>
+    <th>Atividade</th><th>Status</th><th>Início</th><th>1º lanç.</th><th>Último lanç.</th>
+    <th>Fim previsto</th><th>Fim real</th><th class="n">Realizado</th><th class="n">Avanço</th>
+    </tr></thead><tbody>
+    ${lista.slice().sort((a,b)=>(ordemSt[a.status]??9)-(ordemSt[b.status]??9)).map(a=>{
+      const av = frac(a.avanco);
+      return `<tr>
+        <td>${a.servico_codigo?esc(a.servico_codigo)+' · ':''}${esc(a.titulo)}</td>
+        <td>${esc(a.status)}</td>
+        <td>${dmy(a.data_inicio)}</td><td>${dmy(a.primeiro_lancamento)}</td>
+        <td>${dmy(a.ultimo_lancamento)}</td><td>${dmy(a.data_fim_prevista)}</td>
+        <td>${dmy(a.data_fim_real)}</td>
+        <td class="n">${a.qtd_realizada!=null?nf(a.qtd_realizada,2)+' '+esc(a.unidade||''):'-'}</td>
+        <td class="n">${av!=null?nf(av*100,0)+'%':'-'}</td></tr>`;
+    }).join('')}
+    </tbody></table></div></div>`;
+}
+
+/* ---------- visão 2: tabela de todos os locais ---------- */
+function htmlTabelaObra(d){
+  const blocos = d.nomes.map(t=>{
+    const andares = d.torres.get(t).filter(l => (d.porLocal.get(l.id)||[]).length);
+    if(!andares.length) return '';
+    const linhas = andares.map(l=>{
+      const lista = (d.porLocal.get(l.id)||[])
+        .slice().sort((a,b)=>(ordemSt[a.status]??9)-(ordemSt[b.status]??9));
+      const av = avancoDoAndar(lista);
+      const cab = `<tr class="grupo"><td colspan="9">${esc(nomeCurto(l))}
+        &middot; ${lista.length} atividade(s)
+        &middot; avanço ${av ? nf(av.pct*100,0)+'%' : 'sem previsto'}</td></tr>`;
+      return cab + lista.map(a=>{
+        const x = frac(a.avanco);
+        return `<tr>
+          <td>${a.servico_codigo?esc(a.servico_codigo):'-'}</td>
+          <td>${esc(tituloCurto(a,l))}</td><td>${esc(a.status)}</td>
+          <td>${dmy(a.data_inicio)}</td><td>${dmy(a.primeiro_lancamento)}</td>
+          <td>${dmy(a.ultimo_lancamento)}</td><td>${dmy(a.data_fim_prevista)}</td>
+          <td class="n">${a.qtd_realizada!=null?nf(a.qtd_realizada,2)+' '+esc(a.unidade||''):'-'}</td>
+          <td class="n">${x!=null?nf(x*100,0)+'%':'-'}</td></tr>`;
+      }).join('');
+    }).join('');
+    return `<div class="card"><h3>${t==='—' ? 'Outros locais' : 'Torre '+esc(t)}</h3>
+      <div class="tw"><table><thead><tr>
+      <th>Serviço</th><th>Atividade</th><th>Status</th><th>Início</th><th>1º lanç.</th>
+      <th>Último lanç.</th><th>Fim previsto</th><th class="n">Realizado</th><th class="n">Avanço</th>
+      </tr></thead><tbody>${linhas}</tbody></table></div></div>`;
+  }).join('');
+  return blocos || '<div class="empty">Nenhum local com atividade para este filtro.</div>';
 }
 
 function miniAtividade(a){

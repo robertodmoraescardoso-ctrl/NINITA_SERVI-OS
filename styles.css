@@ -159,6 +159,8 @@ td input,td select{padding:6px 8px;border:1px solid var(--line-2);border-radius:
   min-height:36px;max-width:170px}
 td input[type=number]{max-width:104px}
 .val{color:var(--accent);font-weight:650}
+tr.grupo td{background:var(--brand-soft);color:var(--brand-2);font-weight:700;
+  position:sticky;left:0}
 .meta-ok{color:var(--ok);font-weight:650}
 .meta-no{color:var(--warn);font-weight:650}
 
