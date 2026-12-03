@@ -27,7 +27,9 @@ const T = {
     {id:3, nome:'2º pavimento - Torre A', torre:'A', pavimento:'2º', nivel:2, ordem:30, ativo:true},
     {id:4, nome:'Térreo - Torre BC', torre:'BC', pavimento:'Térreo', nivel:0, ordem:11, ativo:true},
     {id:5, nome:'1º pavimento - Torre BC', torre:'BC', pavimento:'1º', nivel:1, ordem:21, ativo:true},
-    {id:6, nome:'Periferia', torre:null, pavimento:null, nivel:null, ordem:80, ativo:true}
+    {id:6, nome:'Periferia', torre:null, pavimento:null, nivel:null, ordem:80, ativo:true},
+    // cadastro pela metade de proposito: torre e nivel so existem no nome
+    {id:7, nome:'3º pavimento - Torre A', torre:null, pavimento:null, nivel:null, ordem:40, ativo:true}
   ],
   prod_atividades: [
     {id:1, titulo:'Elevação de alvenaria - 1º pavimento - Torre A', servico_id:2, local_id:2,
@@ -38,7 +40,10 @@ const T = {
      status:'Concluída', quantidade_prevista:200, observacao:null, origem:'manual'},
     {id:3, titulo:'Marcação de alvenaria - 2º pavimento - Torre A', servico_id:1, local_id:3,
      responsavel:null, data_inicio:null, data_fim_prevista:'2026-12-20', data_fim_real:null,
-     status:'Paralisada', quantidade_prevista:null, observacao:'Aguardando liberação da laje', origem:'manual'}
+     status:'Paralisada', quantidade_prevista:null, observacao:'Aguardando liberação da laje', origem:'manual'},
+    {id:4, titulo:'Mestras - 3º pavimento - Torre A', servico_id:1, local_id:7,
+     responsavel:null, data_inicio:'2026-12-01', data_fim_prevista:null, data_fim_real:null,
+     status:'Em andamento', quantidade_prevista:null, observacao:null, origem:'manual'}
   ],
   prod_apontamentos: [
     {id:1, data:'2026-11-24', servico_id:2, local_id:2, modo:'equipe', quantidade_total:24,
@@ -46,7 +51,9 @@ const T = {
     {id:2, data:'2026-11-25', servico_id:2, local_id:2, modo:'equipe', quantidade_total:30,
      observacao:'Chuva pela manhã', atividade_id:1, uid_local:'a2'},
     {id:3, data:'2026-11-26', servico_id:3, local_id:1, modo:'equipe', quantidade_total:95,
-     observacao:null, atividade_id:2, uid_local:'a3'}
+     observacao:null, atividade_id:2, uid_local:'a3'},
+    {id:4, data:'2026-11-27', servico_id:1, local_id:7, modo:'equipe', quantidade_total:18,
+     observacao:null, atividade_id:4, uid_local:'a4'}
   ],
   prod_apontamento_itens: [
     {id:1, apontamento_id:1, colaborador_id:1, quantidade:12, horas:8},
@@ -54,7 +61,8 @@ const T = {
     {id:3, apontamento_id:2, colaborador_id:1, quantidade:15, horas:8},
     {id:4, apontamento_id:2, colaborador_id:2, quantidade:15, horas:8},
     {id:5, apontamento_id:3, colaborador_id:1, quantidade:50, horas:8},
-    {id:6, apontamento_id:3, colaborador_id:3, quantidade:45, horas:8}
+    {id:6, apontamento_id:3, colaborador_id:3, quantidade:45, horas:8},
+    {id:7, apontamento_id:4, colaborador_id:2, quantidade:18, horas:8}
   ],
   prod_programacao: [
     {id:1, data:'2026-11-24', servico_id:2, local_id:2, colaborador_ids:[1,2], meta_quantidade:24,

@@ -170,8 +170,19 @@ function checa(nome, cond, extra){
   checa('esquema montou as torres', (await p.locator('.torre').count()) >= 2,
         (await p.locator('.torre h3').allInnerTexts()).join(' | ').replace(/\n/g,' '));
   const niveis = await p.locator('.torre').first().locator('.andar .nv').allInnerTexts();
-  checa('andares de cima para baixo', JSON.stringify(niveis) === JSON.stringify(['2º','1º','T']),
+  checa('andares de cima para baixo', JSON.stringify(niveis) === JSON.stringify(['3º','2º','1º','T']),
         JSON.stringify(niveis));
+  // o 3o pavimento tem a torre so no nome, sem a coluna preenchida
+  const torreA = await p.locator('.torre').first().innerText();
+  checa('local com a torre so no nome entra na torre certa',
+        torreA.includes('3º pavimento') && !(await p.locator('.torre').last().innerText()).includes('3º pavimento'));
+  // andar com atividade em andamento e sem quantidade prevista nao pode mostrar 0%
+  const semPrev = p.locator('.andar').filter({hasText:'3º pavimento'}).first();
+  checa('andar sem previsto mostra "-" em vez de 0%',
+        (await semPrev.locator('.pct').innerText()).trim() === '-',
+        await semPrev.locator('.pct').innerText());
+  checa('andar sem previsto avisa o motivo',
+        (await semPrev.innerText()).toLowerCase().includes('sem previsto'));
   checa('KPIs do esquema', (await p.locator('#o-kpis .kpi').count()) === 4);
   await p.locator('.torre').first().locator('.andar-ln').nth(1).click();
   await p.waitForTimeout(250);
@@ -183,7 +194,26 @@ function checa(nome, cond, extra){
   await p.waitForTimeout(400);
   checa('lancamentos abrem dentro do andar',
         (await p.locator('.andar.on .mini .lanc:not(.hide) table').count()) > 0);
+  checa('andar aberto traz a tabela de início e fim das atividades',
+        (await p.locator('.andar.on .lanc table th').allInnerTexts())
+          .join('|').toLowerCase().includes('fim previsto'));
   await p.screenshot({path: path.join(TELAS,'4-obra.png'), fullPage:true});
+
+  // visao de tabela por local
+  await p.click('#o-visao button[data-visao="tabela"]');
+  await p.waitForTimeout(400);
+  const tab = (await p.locator('#o-predio').innerText()).toLowerCase();
+  checa('tabela por local lista início e fim',
+        tab.includes('início') && tab.includes('fim previsto') && tab.includes('último lanç'));
+  checa('tabela agrupa por local', (await p.locator('#o-predio tr.grupo').count()) >= 2,
+        (await p.locator('#o-predio tr.grupo').count()) + ' grupos');
+  await p.screenshot({path: path.join(TELAS,'7-obra-tabela.png'), fullPage:true});
+  await p.click('#o-visao button[data-visao="esquema"]');
+  await p.waitForTimeout(300);
+  await p.click('#o-fechar-tudo');
+  await p.waitForTimeout(250);
+  await p.locator('.andar').filter({hasText:'1º pavimento'}).first().locator('.andar-ln').click();
+  await p.waitForTimeout(250);
 
   await p.locator('.andar.on .mini [data-lc]').first().click();
   await p.waitForTimeout(300);
