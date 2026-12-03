@@ -97,6 +97,21 @@ O prefixo existe para conviver com as tabelas da versão anterior desta ferramen
 que **não são alteradas nem apagadas** por este módulo. Se quiser retomar aquela
 versão, ela está no histórico do repositório, no commit anterior a este.
 
+## Testes
+
+A interface é exercitada num navegador de verdade contra um Supabase falso
+(`testes/mock-supabase.js`), que imita as tabelas, as views e os gatilhos da
+migração 006. Nenhum teste toca no banco real.
+
+```
+npm install -D playwright
+npx playwright install chromium
+node testes/rodar.js
+```
+
+O GitHub Actions roda isso em todo pull request e guarda as telas geradas.
+Mudou alguma tela? Rode antes de abrir o PR.
+
 ## Arquivos
 
 ```
@@ -107,4 +122,6 @@ app.js          regras, fila offline e acesso ao banco
 sw.js           abre o app sem internet
 manifest.json   instalação na tela inicial do celular
 migracoes/      004, 005 e 006 são deste módulo; 002 e 003 são da versão anterior
+testes/         teste da interface e o Supabase falso que ele usa
+OPERACAO.md     o que fazer quando algo quebra, como desfazer e como fazer backup
 ```

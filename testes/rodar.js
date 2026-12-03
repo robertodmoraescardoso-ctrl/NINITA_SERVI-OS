@@ -1,0 +1,221 @@
+/* ============================================================
+   TESTE DA INTERFACE - Villa Ninita
+
+   Roda o app de verdade num navegador, com um Supabase falso
+   (testes/mock-supabase.js) que imita as tabelas, as views e os
+   gatilhos da migracao 006. Nao toca no banco real.
+
+   Como rodar na sua maquina:
+     npm install -D playwright
+     npx playwright install chromium
+     node testes/rodar.js
+
+   Sai com codigo 1 se alguma verificacao falhar, para o CI barrar
+   o merge. As telas ficam em testes/telas/.
+   ============================================================ */
+'use strict';
+const { chromium } = require('playwright');
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+const RAIZ = path.join(__dirname, '..');
+const SITE = path.join(__dirname, '.site');
+const TELAS = path.join(__dirname, 'telas');
+const PORTA = 8777;
+
+/* ---------- monta uma copia do app com o Supabase falso ---------- */
+function montarSite(){
+  fs.rmSync(SITE, {recursive:true, force:true});
+  fs.mkdirSync(path.join(SITE,'assets','img'), {recursive:true});
+  ['index.html','app.js','styles.css','config.js','manifest.json','sw.js']
+    .forEach(f => fs.copyFileSync(path.join(RAIZ,f), path.join(SITE,f)));
+  const img = path.join(RAIZ,'assets','img');
+  if(fs.existsSync(img)) fs.readdirSync(img)
+    .forEach(f => fs.copyFileSync(path.join(img,f), path.join(SITE,'assets','img',f)));
+  fs.copyFileSync(path.join(__dirname,'mock-supabase.js'), path.join(SITE,'mock-supabase.js'));
+
+  const htmlPath = path.join(SITE,'index.html');
+  const antes = fs.readFileSync(htmlPath,'utf8');
+  const cdn = /<script src="https:\/\/cdn\.jsdelivr\.net\/npm\/@supabase[^"]*"><\/script>/;
+  if(!cdn.test(antes)) throw new Error('nao achei a tag do Supabase no index.html');
+  fs.writeFileSync(htmlPath, antes.replace(cdn, '<script src="mock-supabase.js"></script>'));
+}
+
+/* ---------- servidor estatico simples ---------- */
+const TIPOS = {'.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8',
+  '.css':'text/css; charset=utf-8', '.json':'application/json; charset=utf-8', '.png':'image/png'};
+function servir(){
+  return new Promise(resolve => {
+    const s = http.createServer((req,res)=>{
+      const rel = decodeURIComponent(req.url.split('?')[0]).replace(/^\/+/,'') || 'index.html';
+      const arq = path.join(SITE, rel);
+      if(!arq.startsWith(SITE) || !fs.existsSync(arq)){ res.writeHead(404); return res.end('nao achei'); }
+      res.writeHead(200, {'Content-Type': TIPOS[path.extname(arq)] || 'application/octet-stream'});
+      res.end(fs.readFileSync(arq));
+    });
+    s.listen(PORTA, '127.0.0.1', () => resolve(s));
+  });
+}
+
+/* ---------- placar ---------- */
+const ok = [], falhas = [];
+function checa(nome, cond, extra){
+  (cond ? ok : falhas).push(nome + (extra ? ' -> ' + extra : ''));
+  console.log((cond ? 'OK   ' : 'FALHA') + '  ' + nome + (extra ? '  [' + extra + ']' : ''));
+}
+
+(async () => {
+  montarSite();
+  fs.mkdirSync(TELAS, {recursive:true});
+  const servidor = await servir();
+  const BASE = 'http://127.0.0.1:' + PORTA;
+  const b = await chromium.launch();
+  const p = await b.newPage({ viewport:{width:412, height:900}, deviceScaleFactor:2 });
+  const erros = [];
+  p.on('pageerror', e => erros.push(String(e)));
+  p.on('console', m => { if(m.type()==='error') erros.push('console: '+m.text()); });
+
+  await p.goto(BASE + '/index.html');
+  await p.waitForSelector('#app:not(.hide)', {timeout:15000});
+  checa('app abriu', true);
+  checa('barra inferior com 6 abas', (await p.locator('nav button').count()) === 6,
+        (await p.locator('nav button').allInnerTexts()).join('/'));
+  checa('aviso da migracao 006 nao aparece', (await p.locator('#a-aviso .msg').count()) === 0);
+
+  /* ---------- 1. lancamento em atividade que ja existe ---------- */
+  await p.selectOption('#f-servico', {label:'ALV-02 - Elevação de alvenaria'});
+  await p.selectOption('#f-local', {label:'1º pavimento - Torre A'});
+  await p.fill('#f-data', '2026-12-01');
+  await p.dispatchEvent('#f-data', 'change');
+  await p.fill('#f-total', '20');
+  await p.locator('#lista-colab .pk input[type=checkbox]').nth(0).check();
+  await p.locator('#lista-colab .pk input[type=checkbox]').nth(1).check();
+  checa('rateio calculado antes de salvar',
+        (await p.locator('#box-rateio').innerText()).includes('10,000'));
+  await p.click('#b-salvar');
+  await p.waitForTimeout(400);
+
+  let db = await p.evaluate(() => window.__VN_DB);
+  const novo = db.prod_apontamentos.find(a => a.data === '2026-12-01');
+  checa('lancamento gravado', !!novo);
+  checa('lancamento entrou na atividade que ja existia', novo && novo.atividade_id === 1,
+        'atividade_id = ' + (novo && novo.atividade_id));
+  const prog = db.prod_programacao.find(x => x.data === '2026-12-01' && x.servico_id === 2);
+  checa('dia apareceu na Semana sozinho', !!prog && prog.origem === 'lancamento');
+  checa('equipe da Semana veio do lancamento',
+        !!prog && prog.colaborador_ids.length === 2, JSON.stringify(prog && prog.colaborador_ids));
+  checa('lista do dia mostra o lancamento', (await p.locator('#hoje-lista .act').count()) >= 1);
+  await p.screenshot({path: path.join(TELAS,'1-lancar.png'), fullPage:true});
+
+  /* ---------- 2. lancamento em local sem atividade abre uma nova ---------- */
+  await p.selectOption('#f-servico', {label:'REV-01 - Chapisco'});
+  await p.selectOption('#f-local', {label:'2º pavimento - Torre A'});
+  await p.fill('#f-data', '2026-12-01');
+  await p.dispatchEvent('#f-data', 'change');
+  await p.fill('#f-total', '60');
+  await p.locator('#lista-colab .pk input[type=checkbox]').nth(0).check();
+  await p.click('#b-salvar');
+  await p.waitForTimeout(400);
+  db = await p.evaluate(() => window.__VN_DB);
+  const auto = db.prod_atividades.find(a => a.origem === 'lancamento');
+  checa('atividade nova aberta pelo lancamento', !!auto, auto && auto.titulo);
+  checa('atividade nova comeca no dia do lancamento',
+        !!auto && auto.data_inicio === '2026-12-01' && auto.status === 'Em andamento');
+
+  /* ---------- 3. SEMANA ---------- */
+  await p.click('nav button[data-view="semana"]');
+  await p.fill('#w-ref', '2026-12-01');
+  await p.dispatchEvent('#w-ref', 'change');
+  await p.waitForTimeout(400);
+  const semana = await p.locator('#w-grade').innerText();
+  checa('Semana marca o dia que entrou por lancamento', semana.includes('lançado sem programação'));
+  checa('Semana mostra a atividade do servico', /atividade:/.test(semana));
+  const btnLanc = p.locator('#w-grade [data-wlanc]').first();
+  checa('Semana tem botao de lancamentos', await btnLanc.count() > 0);
+  await btnLanc.click();
+  await p.waitForTimeout(250);
+  checa('Semana abre a tabela de lancamentos do dia',
+        (await p.locator('#w-grade .lanc:not(.hide) table').count()) > 0);
+  await p.screenshot({path: path.join(TELAS,'2-semana.png'), fullPage:true});
+
+  /* ---------- 4. ATIVIDADES ---------- */
+  await p.click('nav button[data-view="atividades"]');
+  await p.waitForTimeout(400);
+  const ativTxt = (await p.locator('#a-lista').innerText()).toLowerCase();
+  checa('Atividades carregou', (await p.locator('#a-lista .act').count()) >= 3,
+        (await p.locator('#a-lista .act').count()) + ' cartoes');
+  checa('Atividades mostra 1o e ultimo lancamento',
+        ativTxt.includes('1º lançamento') && ativTxt.includes('último lançamento'));
+  checa('Atividades mostra realizado e avanco', ativTxt.includes('realizado') && /%/.test(ativTxt));
+  checa('atividade automatica vem marcada', ativTxt.includes('automática'));
+  const cardAlv = p.locator('#a-lista .act').filter({hasText:'Elevação de alvenaria'}).first();
+  await cardAlv.locator('[data-vl]').click();
+  await p.waitForTimeout(350);
+  checa('atividade abre os lancamentos dela',
+        await cardAlv.locator('.lanc:not(.hide) table').count() > 0);
+  const linhasTab = await cardAlv.locator('.lanc:not(.hide) tbody tr').count();
+  checa('lancamentos da atividade: 24/11, 25/11 e 01/12', linhasTab === 3, linhasTab + ' linhas');
+  await p.screenshot({path: path.join(TELAS,'3-atividades.png'), fullPage:true});
+
+  await p.selectOption('#a-filtro-loc', {label:'Térreo - Torre A'});
+  await p.waitForTimeout(250);
+  checa('filtro por local funciona', (await p.locator('#a-lista .act').count()) === 1,
+        (await p.locator('#a-lista .act').count()) + ' cartoes');
+  await p.selectOption('#a-filtro-loc', '');
+
+  /* ---------- 5. OBRA: esquema vertical ---------- */
+  await p.click('nav button[data-view="obra"]');
+  await p.waitForTimeout(500);
+  checa('esquema montou as torres', (await p.locator('.torre').count()) >= 2,
+        (await p.locator('.torre h3').allInnerTexts()).join(' | ').replace(/\n/g,' '));
+  const niveis = await p.locator('.torre').first().locator('.andar .nv').allInnerTexts();
+  checa('andares de cima para baixo', JSON.stringify(niveis) === JSON.stringify(['2º','1º','T']),
+        JSON.stringify(niveis));
+  checa('KPIs do esquema', (await p.locator('#o-kpis .kpi').count()) === 4);
+  await p.locator('.torre').first().locator('.andar-ln').nth(1).click();
+  await p.waitForTimeout(250);
+  checa('andar abre o andamento das atividades', (await p.locator('.andar.on .mini').count()) >= 1);
+  const mini = (await p.locator('.andar.on .mini').first().innerText()).toLowerCase();
+  checa('andar mostra inicio e ultimo lancamento',
+        mini.includes('início') && mini.includes('último lanç.'));
+  await p.locator('.andar.on .mini [data-vl]').first().click();
+  await p.waitForTimeout(400);
+  checa('lancamentos abrem dentro do andar',
+        (await p.locator('.andar.on .mini .lanc:not(.hide) table').count()) > 0);
+  await p.screenshot({path: path.join(TELAS,'4-obra.png'), fullPage:true});
+
+  await p.locator('.andar.on .mini [data-lc]').first().click();
+  await p.waitForTimeout(300);
+  checa('"Lançar aqui" abre a aba Lançar no local certo',
+        (await p.locator('#view-lancar').getAttribute('class')).includes('on') &&
+        (await p.locator('#f-local option:checked').innerText()).includes('1º pavimento - Torre A'),
+        await p.locator('#f-local option:checked').innerText());
+
+  /* ---------- 6. producao e cadastros ---------- */
+  await p.click('nav button[data-view="producao"]');
+  await p.fill('#p-mes', '2026-12');
+  await p.dispatchEvent('#p-mes', 'change');
+  await p.waitForTimeout(400);
+  checa('Producao soma o mes', (await p.locator('#p-kpis .kpi').count()) === 4);
+  checa('Producao lista por colaborador', (await p.locator('#p-colab table tbody tr').count()) >= 2);
+  await p.click('nav button[data-view="cadastros"]');
+  await p.click('#c-abas button[data-aba="loc"]');
+  await p.waitForTimeout(250);
+  checa('Cadastros > Locais tem a coluna Nivel',
+        (await p.locator('#cl-tab thead').innerText()).toLowerCase().includes('nível'));
+  await p.screenshot({path: path.join(TELAS,'5-cadastro-locais.png'), fullPage:true});
+
+  /* ---------- 7. tela larga ---------- */
+  await p.setViewportSize({width:1180, height:900});
+  await p.click('nav button[data-view="obra"]');
+  await p.waitForTimeout(500);
+  await p.screenshot({path: path.join(TELAS,'6-obra-desktop.png'), fullPage:true});
+
+  checa('nenhum erro de javascript', erros.length === 0, erros.slice(0,4).join(' || '));
+
+  await b.close();
+  servidor.close();
+  console.log('\n' + ok.length + ' passaram, ' + falhas.length + ' falharam');
+  if(falhas.length){ console.log('FALHAS:\n- ' + falhas.join('\n- ')); process.exit(1); }
+})().catch(e => { console.error('ERRO NO TESTE:', e); process.exit(2); });
