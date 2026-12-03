@@ -1,0 +1,37 @@
+# Roda a interface num navegador antes de qualquer merge na main.
+# Nao toca no Supabase: o teste usa o banco falso de testes/mock-supabase.js.
+name: testes
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  interface:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Instala o Playwright e o Chromium
+        run: npm install --no-save playwright@1.49.1 && npx playwright install --with-deps chromium
+
+      - name: Confere a sintaxe do app
+        run: node --check app.js && node --check sw.js && node --check config.js
+
+      - name: Roda os testes da interface
+        run: node testes/rodar.js
+
+      - name: Guarda as telas do teste
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: telas
+          path: testes/telas/
+          if-no-files-found: ignore
