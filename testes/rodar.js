@@ -85,7 +85,13 @@ function checa(nome, cond, extra){
 
   /* ---------- 1. lancamento em atividade que ja existe ---------- */
   await p.selectOption('#f-servico', {label:'ALV-02 - Elevação de alvenaria'});
-  await p.selectOption('#f-local', {label:'1º pavimento - Torre A'});
+  checa('lista de locais agrupa por torre',
+        (await p.locator('#f-local optgroup').count()) >= 2,
+        (await p.locator('#f-local optgroup').evaluateAll(g=>g.map(x=>x.label))).join(' | '));
+  checa('lista de locais traz os apartamentos',
+        (await p.locator('#f-local option').evaluateAll(o=>o.map(x=>x.textContent.trim())))
+          .some(t=>t==='102 A'));
+  await p.selectOption('#f-local', {label:'1º pavimento - Torre A · pavimento inteiro'});
   await p.fill('#f-data', '2026-12-01');
   await p.dispatchEvent('#f-data', 'change');
   await p.fill('#f-total', '20');
@@ -97,7 +103,8 @@ function checa(nome, cond, extra){
   await p.waitForTimeout(400);
 
   let db = await p.evaluate(() => window.__VN_DB);
-  const novo = db.prod_apontamentos.find(a => a.data === '2026-12-01');
+  const novo = db.prod_apontamentos.find(a => a.data === '2026-12-01'
+    && Number(a.local_id) === 2);
   checa('lancamento gravado', !!novo);
   checa('lancamento entrou na atividade que ja existia', novo && novo.atividade_id === 1,
         'atividade_id = ' + (novo && novo.atividade_id));
@@ -149,7 +156,8 @@ function checa(nome, cond, extra){
         ativTxt.includes('1º lançamento') && ativTxt.includes('último lançamento'));
   checa('Atividades mostra realizado e avanco', ativTxt.includes('realizado') && /%/.test(ativTxt));
   checa('atividade automatica vem marcada', ativTxt.includes('automática'));
-  const cardAlv = p.locator('#a-lista .act').filter({hasText:'Elevação de alvenaria'}).first();
+  const cardAlv = p.locator('#a-lista .act')
+    .filter({hasText:'Elevação de alvenaria - 1º pavimento'}).first();
   await cardAlv.locator('[data-vl]').click();
   await p.waitForTimeout(350);
   checa('atividade abre os lancamentos dela',
@@ -169,7 +177,7 @@ function checa(nome, cond, extra){
   await p.waitForTimeout(500);
   checa('esquema montou as torres', (await p.locator('.torre').count()) >= 2,
         (await p.locator('.torre h3').allInnerTexts()).join(' | ').replace(/\n/g,' '));
-  const niveis = await p.locator('.torre').first().locator('.andar .nv').allInnerTexts();
+  const niveis = await p.locator('.torre').first().locator('.andar > .andar-ln .nv').allInnerTexts();
   checa('andares de cima para baixo', JSON.stringify(niveis) === JSON.stringify(['3º','2º','1º','T']),
         JSON.stringify(niveis));
   // o 3o pavimento tem a torre so no nome, sem a coluna preenchida
@@ -183,7 +191,43 @@ function checa(nome, cond, extra){
         await semPrev.locator('.pct').innerText());
   checa('andar sem previsto avisa o motivo',
         (await semPrev.innerText()).toLowerCase().includes('sem previsto'));
-  checa('KPIs do esquema', (await p.locator('#o-kpis .kpi').count()) === 4);
+  checa('KPIs do esquema', (await p.locator('#o-kpis .kpi').count()) === 5,
+        (await p.locator('#o-kpis').innerText()).replace(/\n/g,' '));
+
+  /* ---------- 5b. UNIDADES (apartamentos) ---------- */
+  const pav1 = p.locator('.andar').filter({hasText:'1º pavimento'}).first();
+  // 1º pavimento da Torre A: 300 m2 previstos no macro (74 feitos, com o
+  // lancamento do teste 1) e 100 m2 no apartamento 102 A (40 feitos).
+  // Somado da 114/400 = 28%. A media das duas atividades daria 32%:
+  // e exatamente o que nao queremos, porque o apto pesaria igual ao andar.
+  checa('avanço do pavimento soma o macro e as unidades',
+        (await pav1.locator('.andar-ln .pct').first().innerText()).trim() === '28%',
+        await pav1.locator('.andar-ln .pct').first().innerText());
+  await pav1.locator('.andar-ln').click();
+  await p.waitForTimeout(300);
+  checa('pavimento aberto lista as suas unidades',
+        (await pav1.locator('.uni').count()) === 2,
+        (await pav1.locator('.uni .nv').allInnerTexts()).join(', '));
+  checa('pavimento aberto separa macro e unidades',
+        (await pav1.innerText()).toLowerCase().includes('apontado no pavimento inteiro') &&
+        (await pav1.innerText()).toLowerCase().includes('por unidade'));
+  checa('resumo por serviço soma os dois apontamentos',
+        (await pav1.innerText()).includes('400,00') && (await pav1.innerText()).includes('114,00'),
+        (await pav1.innerText()).replace(/\n/g,' ').slice(0,200));
+  const ap102 = pav1.locator('.uni').filter({hasText:'102 A'}).first();
+  checa('unidade com apontamento mostra o seu avanço',
+        (await ap102.locator('.uni-ln .pct').innerText()).trim() === '40%',
+        await ap102.locator('.uni-ln .pct').innerText());
+  await ap102.locator('.uni-ln').click();
+  await p.waitForTimeout(300);
+  const det102 = (await ap102.innerText()).toLowerCase();
+  checa('unidade aberta mostra início e fim das suas atividades',
+        det102.includes('início') && det102.includes('fim previsto') && det102.includes('último lanç.'));
+  const ap101 = pav1.locator('.uni').filter({hasText:'101 A'}).first();
+  checa('unidade sem apontamento mostra "-" e não 0%',
+        (await ap101.locator('.uni-ln .pct').innerText()).trim() === '-',
+        await ap101.locator('.uni-ln .pct').innerText());
+  await p.screenshot({path: path.join(TELAS,'8-obra-unidades.png'), fullPage:true});
   await p.locator('.torre').first().locator('.andar-ln').nth(1).click();
   await p.waitForTimeout(250);
   checa('andar abre o andamento das atividades', (await p.locator('.andar.on .mini').count()) >= 1);
@@ -207,6 +251,8 @@ function checa(nome, cond, extra){
         tab.includes('início') && tab.includes('fim previsto') && tab.includes('último lanç'));
   checa('tabela agrupa por local', (await p.locator('#o-predio tr.grupo').count()) >= 2,
         (await p.locator('#o-predio tr.grupo').count()) + ' grupos');
+  checa('tabela diz onde foi o apontamento',
+        tab.includes('onde') && tab.includes('pavimento inteiro') && tab.includes('102 a'));
   await p.screenshot({path: path.join(TELAS,'7-obra-tabela.png'), fullPage:true});
   await p.click('#o-visao button[data-visao="esquema"]');
   await p.waitForTimeout(300);

@@ -50,6 +50,55 @@ function nivelDoLocal(l){
 // nome do andar sem repetir a torre, que ja esta no cabecalho
 const nomeCurto = l => String(l.nome||'').replace(/\s*[-–]\s*torre\s+\S+\s*$/i,'').trim() || l.nome;
 
+/* Hierarquia dos locais (migracao 008):
+     pavimento  "2º pavimento - Torre BC"  -> apontamento macro, do andar inteiro
+     unidade    "201 B", "202 C"           -> apontamento de um apartamento
+     area       Periferia, Guarita         -> fora da pilha de andares
+   A unidade guarda o pavimento em pai_id. Quem nao tem pai_id e pavimento ou
+   area, exatamente como era antes da 008 - o app funciona dos dois jeitos. */
+const ehUnidade = l => (l.tipo||'')==='unidade' || l.pai_id != null;
+const locaisPai = () => S.loc.filter(l => !ehUnidade(l));
+function unidadesPorPai(){
+  const m = new Map();
+  S.loc.filter(ehUnidade).forEach(u=>{
+    const k = u.pai_id ?? 0;
+    if(!m.has(k)) m.set(k, []);
+    m.get(k).push(u);
+  });
+  m.forEach(v => v.sort((a,b)=>
+    String(a.torre||'').localeCompare(String(b.torre||''),'pt-BR') ||
+    String(a.nome||'').localeCompare(String(b.nome||''),'pt-BR')));
+  return m;
+}
+// menor/maior data em texto ISO, ignorando vazio
+const menorD = (a,b) => !b ? a : !a ? b : (b < a ? b : a);
+const maiorD = (a,b) => !b ? a : !a ? b : (b > a ? b : a);
+
+/* Opcoes de local agrupadas por torre, com as unidades indentadas sob o
+   seu pavimento. O mesmo HTML serve ao lancamento, a semana, a atividade
+   e ao filtro - assim escolher "201 B" ou "2º pavimento inteiro" e um
+   gesto so, na mesma lista. */
+function htmlOpcoesLocal(){
+  const unid = unidadesPorPai(), torres = new Map();
+  locaisPai().forEach(l=>{
+    const t = torreDoLocal(l) || '—';
+    if(!torres.has(t)) torres.set(t, []);
+    torres.get(t).push(l);
+  });
+  const nomes = [...torres.keys()].sort((a,b)=>
+    a==='—' ? 1 : b==='—' ? -1 : a.localeCompare(b,'pt-BR'));
+  return nomes.map(t=>{
+    // de baixo para cima na lista de digitacao: terreo primeiro
+    const andares = torres.get(t).slice().sort((a,b)=>-ordenaAndar(a,b));
+    const corpo = andares.map(l=>{
+      const us = unid.get(l.id) || [];
+      return `<option value="${l.id}">${esc(l.nome)}${us.length?' · pavimento inteiro':''}</option>`
+        + us.map(u=>`<option value="${u.id}">&nbsp;&nbsp;&nbsp;${esc(u.nome)}</option>`).join('');
+    }).join('');
+    return `<optgroup label="${esc(t==='—' ? 'Outros locais' : 'Torre '+t)}">${corpo}</optgroup>`;
+  }).join('');
+}
+
 // rotulo curto do andar no esquema vertical
 function rotuloNivel(n){
   if(n==null || n==='' || isNaN(n)) return '—';
@@ -76,7 +125,9 @@ function normAtiv(a){
     torre:          a.torre          ?? (l ? l.torre : null),
     pavimento:      a.pavimento      ?? (l ? l.pavimento : null),
     nivel:          a.nivel          ?? (l ? l.nivel : null),
-    local_ordem:    a.local_ordem    ?? (l ? l.ordem : null)
+    local_ordem:    a.local_ordem    ?? (l ? l.ordem : null),
+    local_pai_id:   a.local_pai_id   ?? (l ? (l.pai_id ?? null) : null),
+    local_tipo:     a.local_tipo     ?? (l ? (l.tipo   ?? null) : null)
   });
 }
 
@@ -281,11 +332,11 @@ async function carregarCadastros(){
   }
   const opt = (v,t) => `<option value="${v}">${esc(t)}</option>`;
   $('f-servico').innerHTML = S.serv.map(x=>opt(x.id, x.codigo+' - '+x.nome)).join('');
-  $('f-local').innerHTML = '<option value="">Não informado</option>' + S.loc.map(x=>opt(x.id,x.nome)).join('');
+  $('f-local').innerHTML = '<option value="">Não informado</option>' + htmlOpcoesLocal();
   $('p-servico').innerHTML = '<option value="">Todos</option>' + S.serv.map(x=>opt(x.id, x.codigo+' - '+x.nome)).join('');
   $('a-servico').innerHTML = '<option value="">-</option>' + S.serv.map(x=>opt(x.id, x.codigo+' - '+x.nome)).join('');
-  $('a-local').innerHTML = '<option value="">-</option>' + S.loc.map(x=>opt(x.id,x.nome)).join('');
-  $('a-filtro-loc').innerHTML = '<option value="">Todos os locais</option>' + S.loc.map(x=>opt(x.id,x.nome)).join('');
+  $('a-local').innerHTML = '<option value="">-</option>' + htmlOpcoesLocal();
+  $('a-filtro-loc').innerHTML = '<option value="">Todos os locais</option>' + htmlOpcoesLocal();
   $('o-servico').innerHTML = '<option value="">Todos os serviços</option>' +
     S.serv.map(x=>opt(x.id, x.codigo+' - '+x.nome)).join('');
   servicoAtualInfo();
@@ -670,8 +721,7 @@ async function carregarSemana(){
   const dias = diasSemana($('w-ref').value);
   $('w-periodo').textContent = 'De ' + dmy(dias[0]) + ' (seg) a ' + dmy(dias[5]) + ' (sáb) - domingo sem produção';
   $('w-dia').innerHTML = dias.map(d=>`<option value="${d}">${dow(d)} ${dmy(d).slice(0,5)}</option>`).join('');
-  $('w-local').innerHTML = '<option value="">Não informado</option>' +
-    S.loc.map(x=>`<option value="${x.id}">${esc(x.nome)}</option>`).join('');
+  $('w-local').innerHTML = '<option value="">Não informado</option>' + htmlOpcoesLocal();
   $('w-servico').innerHTML = S.serv.map(x=>`<option value="${x.id}">${esc(x.codigo+' - '+x.nome)}</option>`).join('');
   let data=null, error=null;
   try {
@@ -965,10 +1015,18 @@ $('a-filtro-loc').onchange = renderAtividades;
 $('a-atualizar').onclick = () => { S.lanc.clear(); carregarAtividades(); };
 
 const ordemSt = {'Em andamento':0, 'Paralisada':1, 'Não iniciada':2, 'Concluída':3};
+/* Filtrar por um pavimento tem de trazer o que foi apontado nele e tambem
+   nos seus apartamentos; senao a unidade some da lista e parece que nao
+   foi lancada. Filtrar por uma unidade traz so ela. */
+function locaisDoFiltro(id){
+  const n = Number(id), ids = new Set([n]);
+  S.loc.forEach(l => { if(Number(l.pai_id) === n) ids.add(Number(l.id)); });
+  return ids;
+}
 function renderAtividades(){
   const f = $('a-filtro').value, fl = $('a-filtro-loc').value;
   const lista = ATIV
-    .filter(a => (!f || a.status===f) && (!fl || String(a.local_id)===String(fl)))
+    .filter(a => (!f || a.status===f) && (!fl || locaisDoFiltro(fl).has(Number(a.local_id))))
     .sort((a,b) => (ordemSt[a.status]??9) - (ordemSt[b.status]??9)
       || String(b.ultimo_lancamento||'').localeCompare(String(a.ultimo_lancamento||''))
       || String(a.titulo||'').localeCompare(String(b.titulo||'')));
@@ -1110,17 +1168,56 @@ document.querySelectorAll('#o-visao button').forEach(b=>{
   };
 });
 
+/* ---------- avanco do andar ----------
+   Um mesmo servico pode ser apontado no pavimento inteiro ("2º pavimento -
+   Torre BC") e tambem em cada apartamento ("201 B", "202 C"). Os dois
+   acumulam no mesmo andar, entao primeiro somamos por servico - realizado
+   do macro + realizado das unidades, contra a soma dos previstos - e so
+   depois medimos o avanco. Sem isso, um servico lancado em 4 aptos contaria
+   4 vezes na media e um lancado so no macro contaria 1. */
+function consolidaServicos(lista){
+  const m = new Map();
+  lista.forEach(a=>{
+    const k = a.servico_id ?? ('t:' + (a.titulo||''));
+    let o = m.get(k);
+    if(!o){
+      o = {servico_id:a.servico_id, servico:a.servico || a.titulo,
+           codigo:a.servico_codigo, unidade:a.unidade,
+           prev:0, real:0, hh:0, n:0, conc:0, temPrev:false,
+           ini:null, ult:null, fimp:null, fimr:null, locais:new Set()};
+      m.set(k, o);
+    }
+    o.n++;
+    if(a.local_id != null) o.locais.add(Number(a.local_id));
+    if(Number(a.quantidade_prevista) > 0){ o.prev += Number(a.quantidade_prevista); o.temPrev = true; }
+    if(a.qtd_realizada != null) o.real += Number(a.qtd_realizada);
+    if(a.hh_realizado  != null) o.hh   += Number(a.hh_realizado);
+    if(a.status === 'Concluída') o.conc++;
+    o.ini  = menorD(o.ini,  a.primeiro_lancamento || a.data_inicio);
+    o.ult  = maiorD(o.ult,  a.ultimo_lancamento);
+    o.fimp = maiorD(o.fimp, a.data_fim_prevista);
+    o.fimr = maiorD(o.fimr, a.data_fim_real);
+  });
+  return [...m.values()].map(o => Object.assign(o, {
+    avanco: o.temPrev ? o.real / o.prev : null,
+    rup:    o.real > 0 ? o.hh / o.real : null,
+    fimReal: o.conc === o.n ? o.fimr : null
+  })).sort((a,b)=> String(a.codigo||'').localeCompare(String(b.codigo||''),'pt-BR')
+                || String(a.servico||'').localeCompare(String(b.servico||''),'pt-BR'));
+}
+
 /* Avanço do andar, nesta ordem:
-   1. se alguma atividade do andar tem quantidade prevista, o avanço é a média
-      dessas atividades (quem não tem previsto fica fora da conta);
+   1. consolidado por serviço, a média dos serviços que têm quantidade
+      prevista (quem não tem previsto fica fora da conta);
    2. sem nenhum previsto, mas com atividade concluída, usa concluídas ÷ total;
    3. sem base nenhuma devolve nulo, e a tela mostra "-" em vez de 0% — zero por
       cento daria a impressão errada de que nada andou no andar.
-   Média simples: dois serviços pesam igual, do menor ao maior. Quando a EAP
-   trouxer o quantitativo, troque por média ponderada (ver README). */
+   Média simples entre serviços: chapisco e alvenaria pesam igual. Quando a EAP
+   trouxer o quantitativo, troque por média ponderada pelo Hh previsto (README). */
 function avancoDoAndar(lista){
-  const com = lista.map(a=>frac(a.avanco)).filter(v=>v!=null);
-  if(com.length) return {pct: com.reduce((a,b)=>a+b,0)/com.length, base:'previsto', n:com.length};
+  const com = consolidaServicos(lista).filter(c => c.avanco != null);
+  if(com.length) return {pct: Math.min(1, com.reduce((s,c)=>s+Math.min(1,c.avanco),0)/com.length),
+                         base:'previsto', n:com.length};
   if(!lista.length) return null;
   const conc = lista.filter(a=>a.status==='Concluída').length;
   if(conc) return {pct: conc/lista.length, base:'concluidas', n:lista.length};
@@ -1153,8 +1250,9 @@ function dadosObra(){
     if(!porLocal.has(k)) porLocal.set(k, []);
     porLocal.get(k).push(a);
   });
+  const unid = unidadesPorPai();
   const torres = new Map();
-  S.loc.forEach(l=>{
+  locaisPai().forEach(l=>{                       // a pilha é de pavimentos; as unidades ficam dentro
     const t = torreDoLocal(l) || '—';
     if(!torres.has(t)) torres.set(t, []);
     torres.get(t).push(l);
@@ -1162,7 +1260,10 @@ function dadosObra(){
   const nomes = [...torres.keys()].sort((a,b)=>
     a==='—' ? 1 : b==='—' ? -1 : a.localeCompare(b,'pt-BR'));
   nomes.forEach(t => torres.set(t, torres.get(t).slice().sort(ordenaAndar)));
-  return {ativ, porLocal, torres, nomes};
+  // tudo que pertence ao andar: o apontado nele e o apontado nas suas unidades
+  const doAndar = l => (porLocal.get(l.id)||[])
+    .concat(...(unid.get(l.id)||[]).map(u => porLocal.get(u.id)||[]));
+  return {ativ, porLocal, unid, torres, nomes, doAndar};
 }
 
 function renderObra(){
@@ -1173,12 +1274,16 @@ function renderObra(){
   const emAnd = d.ativ.filter(a=>a.status==='Em andamento').length;
   const conc  = d.ativ.filter(a=>a.status==='Concluída').length;
   const par   = d.ativ.filter(a=>a.status==='Paralisada').length;
+  const uniComAtiv = new Set(S.loc.filter(ehUnidade)
+    .filter(u=>(d.porLocal.get(u.id)||[]).length).map(u=>u.id)).size;
   $('o-kpis').innerHTML = `
     <div class="kpi"><span>Atividades</span><b>${d.ativ.length}</b>
       <small>em ${d.porLocal.size} local(is)</small></div>
     <div class="kpi ac"><span>Em andamento</span><b>${emAnd}</b></div>
     <div class="kpi"><span>Paralisadas</span><b>${par}</b></div>
-    <div class="kpi"><span>Concluídas</span><b>${conc}</b></div>`;
+    <div class="kpi"><span>Concluídas</span><b>${conc}</b></div>
+    <div class="kpi"><span>Unidades apontadas</span><b>${uniComAtiv}</b>
+      <small>de ${S.loc.filter(ehUnidade).length} cadastradas</small></div>`;
 
   $('o-predio').innerHTML = S.obraVisao === 'tabela' ? htmlTabelaObra(d) : htmlEsquemaObra(d);
 
@@ -1204,17 +1309,21 @@ function renderObra(){
 function htmlEsquemaObra(d){
   return d.nomes.map(t=>{
     const andares = d.torres.get(t);
-    const nAtiv = andares.reduce((a,l)=>a+(d.porLocal.get(l.id)||[]).length, 0);
+    const nAtiv = andares.reduce((a,l)=>a+d.doAndar(l).length, 0);
     const corpo = andares.map(l=>{
-      const lista = d.porLocal.get(l.id) || [];
+      const unis  = d.unid.get(l.id) || [];
+      const macro = d.porLocal.get(l.id) || [];
+      const lista = d.doAndar(l);
       const av = avancoDoAndar(lista), st = statusDoAndar(lista);
       const aberto = S.abertos.has(l.id);
+      const uniAtiv = unis.filter(u => (d.porLocal.get(u.id)||[]).length).length;
       const resumo = lista.length
         ? lista.length + (lista.length===1?' atividade':' atividades')
+          + (uniAtiv ? ' · ' + uniAtiv + '/' + unis.length + ' unidades' : '')
           + (st==='st-and' ? ' · em andamento' : st==='st-par' ? ' · paralisada' :
              st==='st-con' ? ' · concluído' : '')
           + (av ? '' : ' · sem previsto')
-        : 'sem atividade';
+        : (unis.length ? unis.length + ' unidades · sem atividade' : 'sem atividade');
       return `<div class="andar ${st} ${aberto?'on':''}" data-andar="${l.id}">
         <button class="andar-ln" data-toggle="${l.id}">
           <span class="nv">${esc(rotuloNivel(nivelDoLocal(l)))}</span>
@@ -1231,12 +1340,18 @@ function htmlEsquemaObra(d){
             ${esc(l.nome)}${av && av.base==='concluidas'
               ? ' &middot; avanço pelas atividades concluídas, ainda sem quantidade prevista' : ''}
             ${lista.length && !av ? ' &middot; sem quantidade prevista: cadastre em Atividades &gt; Editar para medir o avanço' : ''}</div>
-          ${lista.length ? htmlResumoLocal(lista) + lista.slice()
-              .sort((a,b)=>(ordemSt[a.status]??9)-(ordemSt[b.status]??9))
-              .map(miniAtividade).join('')
-            : '<div class="empty" style="padding:16px">Nenhuma atividade neste local.</div>'}
+          ${lista.length ? htmlResumoServicos(lista) : ''}
+          ${macro.length ? `<h5 class="sec-t">Apontado no pavimento inteiro</h5>
+            ${htmlResumoLocal(macro)}
+            ${macro.slice().sort((a,b)=>(ordemSt[a.status]??9)-(ordemSt[b.status]??9))
+                .map(miniAtividade).join('')}` : ''}
+          ${unis.length ? `<h5 class="sec-t">Por unidade
+              <small>${uniAtiv} de ${unis.length} com apontamento</small></h5>
+            ${unis.map(u=>htmlUnidade(u, d.porLocal.get(u.id)||[])).join('')}` : ''}
+          ${!lista.length && !unis.length
+            ? '<div class="empty" style="padding:16px">Nenhuma atividade neste local.</div>' : ''}
           <div class="acts-b" style="margin-top:11px">
-            <button class="btn sec sm" data-lc="${l.id}" data-sv="">Lançar neste local</button>
+            <button class="btn sec sm" data-lc="${l.id}" data-sv="">Lançar no pavimento inteiro</button>
             <button class="btn sec sm" data-vloc="${l.id}">Abrir nas Atividades</button>
           </div>
         </div>
@@ -1249,6 +1364,33 @@ function htmlEsquemaObra(d){
   }).join('');
 }
 
+/* Uma unidade dentro do andar aberto. Abre do mesmo jeito que o andar:
+   mostra início e fim de cada atividade daquele apartamento. */
+function htmlUnidade(u, lista){
+  const av = avancoDoAndar(lista), st = statusDoAndar(lista), aberto = S.abertos.has(u.id);
+  return `<div class="uni ${st} ${aberto?'on':''}" data-andar="${u.id}">
+    <button class="uni-ln" data-toggle="${u.id}">
+      <span class="nv">${esc(u.nome)}</span>
+      <span class="nm"><small>${lista.length
+        ? lista.length + (lista.length===1?' atividade':' atividades') : 'sem apontamento'}</small></span>
+      <span class="pbw"><span class="pb ${av && av.pct>=1?'ok':'ac'}"
+        ><i style="width:${av?(av.pct*100).toFixed(0):0}%"></i></span></span>
+      <span class="pct">${av ? nf(av.pct*100,0)+'%' : '-'}</span>
+      <span class="chev">&#9662;</span>
+    </button>
+    <div class="uni-det">
+      ${lista.length ? htmlResumoLocal(lista)
+          + lista.slice().sort((a,b)=>(ordemSt[a.status]??9)-(ordemSt[b.status]??9))
+              .map(miniAtividade).join('')
+        : '<div class="empty" style="padding:12px">Nada apontado nesta unidade ainda.</div>'}
+      <div class="acts-b" style="margin-top:9px">
+        <button class="btn sec sm" data-lc="${u.id}" data-sv="">Lançar em ${esc(u.nome)}</button>
+        <button class="btn sec sm" data-vloc="${u.id}">Abrir nas Atividades</button>
+      </div>
+    </div>
+  </div>`;
+}
+
 // "Chapisco - 2º pavimento - Torre A" dentro do grupo "2º pavimento" vira "Chapisco"
 function tituloCurto(a, l){
   let t = String(a.titulo||'');
@@ -1257,7 +1399,30 @@ function tituloCurto(a, l){
   return t.trim() || a.titulo;
 }
 
-// início e fim de todas as atividades do andar, em tabela
+/* O andar somado por serviço: é aqui que o apontamento macro e o das
+   unidades aparecem como um número só. */
+function htmlResumoServicos(lista){
+  const cons = consolidaServicos(lista);
+  return `<div class="lanc" style="border-top:0;padding-top:10px">
+    <div class="sub" style="color:var(--muted);font-size:12px;margin-bottom:6px">
+      Por serviço, somando o pavimento inteiro e as unidades</div>
+    <div class="tw"><table><thead><tr>
+    <th>Serviço</th><th class="n">Locais</th><th>Início</th><th>Último lanç.</th>
+    <th>Fim previsto</th><th>Fim real</th><th class="n">Previsto</th>
+    <th class="n">Realizado</th><th class="n">Avanço</th>
+    </tr></thead><tbody>
+    ${cons.map(c=>`<tr>
+      <td>${c.codigo?esc(c.codigo)+' · ':''}${esc(c.servico||'-')}</td>
+      <td class="n">${c.locais.size}</td>
+      <td>${dmy(c.ini)}</td><td>${dmy(c.ult)}</td>
+      <td>${dmy(c.fimp)}</td><td>${dmy(c.fimReal)}</td>
+      <td class="n">${c.temPrev?nf(c.prev,2)+' '+esc(c.unidade||''):'-'}</td>
+      <td class="n">${nf(c.real,2)} ${esc(c.unidade||'')}</td>
+      <td class="n">${c.avanco!=null?nf(Math.min(1,c.avanco)*100,0)+'%':'-'}</td></tr>`).join('')}
+    </tbody></table></div></div>`;
+}
+
+// início e fim de todas as atividades de um local, em tabela
 function htmlResumoLocal(lista){
   return `<div class="lanc" style="border-top:0;padding-top:10px"><div class="tw"><table><thead><tr>
     <th>Atividade</th><th>Status</th><th>Início</th><th>1º lanç.</th><th>Último lanç.</th>
@@ -1277,32 +1442,42 @@ function htmlResumoLocal(lista){
     </tbody></table></div></div>`;
 }
 
-/* ---------- visão 2: tabela de todos os locais ---------- */
+/* ---------- visão 2: tabela de todos os locais ----------
+   Uma linha por atividade, com a coluna Onde dizendo se o apontamento foi
+   no pavimento inteiro ou em um apartamento. É a visão para imprimir e
+   levar para a reunião. */
 function htmlTabelaObra(d){
   const blocos = d.nomes.map(t=>{
-    const andares = d.torres.get(t).filter(l => (d.porLocal.get(l.id)||[]).length);
+    const andares = d.torres.get(t).filter(l => d.doAndar(l).length);
     if(!andares.length) return '';
     const linhas = andares.map(l=>{
-      const lista = (d.porLocal.get(l.id)||[])
-        .slice().sort((a,b)=>(ordemSt[a.status]??9)-(ordemSt[b.status]??9));
+      const lista = d.doAndar(l);
       const av = avancoDoAndar(lista);
-      const cab = `<tr class="grupo"><td colspan="9">${esc(nomeCurto(l))}
+      const unis = d.unid.get(l.id) || [];
+      const cab = `<tr class="grupo"><td colspan="10">${esc(nomeCurto(l))}
         &middot; ${lista.length} atividade(s)
         &middot; avanço ${av ? nf(av.pct*100,0)+'%' : 'sem previsto'}</td></tr>`;
-      return cab + lista.map(a=>{
-        const x = frac(a.avanco);
-        return `<tr>
-          <td>${a.servico_codigo?esc(a.servico_codigo):'-'}</td>
-          <td>${esc(tituloCurto(a,l))}</td><td>${esc(a.status)}</td>
-          <td>${dmy(a.data_inicio)}</td><td>${dmy(a.primeiro_lancamento)}</td>
-          <td>${dmy(a.ultimo_lancamento)}</td><td>${dmy(a.data_fim_prevista)}</td>
-          <td class="n">${a.qtd_realizada!=null?nf(a.qtd_realizada,2)+' '+esc(a.unidade||''):'-'}</td>
-          <td class="n">${x!=null?nf(x*100,0)+'%':'-'}</td></tr>`;
-      }).join('');
+      // primeiro o que foi apontado no andar inteiro, depois unidade por unidade
+      const blocosLoc = [{loc:l, rotulo:'Pavimento inteiro', lista:d.porLocal.get(l.id)||[]}]
+        .concat(unis.map(u => ({loc:u, rotulo:u.nome, lista:d.porLocal.get(u.id)||[]})))
+        .filter(b => b.lista.length);
+      return cab + blocosLoc.map(b => b.lista.slice()
+        .sort((x,y)=>(ordemSt[x.status]??9)-(ordemSt[y.status]??9))
+        .map(a=>{
+          const x = frac(a.avanco);
+          return `<tr>
+            <td>${a.servico_codigo?esc(a.servico_codigo):'-'}</td>
+            <td>${esc(tituloCurto(a,b.loc))}</td>
+            <td>${esc(b.rotulo)}</td><td>${esc(a.status)}</td>
+            <td>${dmy(a.data_inicio)}</td><td>${dmy(a.primeiro_lancamento)}</td>
+            <td>${dmy(a.ultimo_lancamento)}</td><td>${dmy(a.data_fim_prevista)}</td>
+            <td class="n">${a.qtd_realizada!=null?nf(a.qtd_realizada,2)+' '+esc(a.unidade||''):'-'}</td>
+            <td class="n">${x!=null?nf(x*100,0)+'%':'-'}</td></tr>`;
+        }).join('')).join('');
     }).join('');
     return `<div class="card"><h3>${t==='—' ? 'Outros locais' : 'Torre '+esc(t)}</h3>
       <div class="tw"><table><thead><tr>
-      <th>Serviço</th><th>Atividade</th><th>Status</th><th>Início</th><th>1º lanç.</th>
+      <th>Serviço</th><th>Atividade</th><th>Onde</th><th>Status</th><th>Início</th><th>1º lanç.</th>
       <th>Último lanç.</th><th>Fim previsto</th><th class="n">Realizado</th><th class="n">Avanço</th>
       </tr></thead><tbody>${linhas}</tbody></table></div></div>`;
   }).join('');
@@ -1381,12 +1556,26 @@ function tabServ(){
 }
 function tabLoc(){
   const e = eng(), nv = S.tem006 !== false;     // coluna nivel so existe depois da migracao 006
+  const un = S.loc.some(l => l.pai_id != null || l.tipo);   // 008 rodou
+  const pais = locaisPai().slice().sort((a,b)=>-ordenaAndar(a,b));
+  const selPai = l => `<select data-k="pai_id" data-num="1" style="max-width:150px">
+      <option value="">-</option>
+      ${pais.filter(x=>x.id!==l.id).map(x=>`<option value="${x.id}"${
+        String(x.id)===String(l.pai_id)?' selected':''}>${esc(x.nome)}</option>`).join('')}
+    </select>`;
+  const selTipo = l => `<select data-k="tipo" style="max-width:112px">
+      ${['pavimento','unidade','area'].map(t=>`<option value="${t}"${
+        (l.tipo||'pavimento')===t?' selected':''}>${t}</option>`).join('')}
+    </select>`;
   $('cl-tab').innerHTML = `<div class="tw"><table><thead><tr>
-    <th>Local / frente</th><th>Torre</th><th>Pavimento</th>
+    <th>Local / frente</th>${un?'<th>Tipo</th><th>Pertence a</th>':''}
+    <th>Torre</th><th>Pavimento</th>
     ${nv?'<th class="n">Nível</th>':''}<th class="n">Ordem</th>${e?'<th></th>':''}
     </tr></thead><tbody>
     ${S.loc.map(l=>`<tr data-id="${l.id}">
       <td>${e?inp('text','nome',esc(l.nome)):esc(l.nome)}</td>
+      ${un?`<td>${e?selTipo(l):esc(l.tipo||'pavimento')}</td>
+           <td>${e?selPai(l):esc((S.loc.find(x=>x.id===l.pai_id)||{}).nome||'-')}</td>`:''}
       <td>${e?inp('text','torre',esc(l.torre),'style="max-width:68px"'):esc(l.torre||'-')}</td>
       <td>${e?inp('text','pavimento',esc(l.pavimento),'style="max-width:88px"'):esc(l.pavimento||'-')}</td>
       ${nv?`<td class="n">${e?inp('number','nivel',l.nivel,'step="1" style="max-width:72px"')
@@ -1396,14 +1585,21 @@ function tabLoc(){
     </tbody></table></div>
     ${nv?`<div class="fld"><div class="hint">Nível ordena o esquema vertical da aba Obra:
       0 é o térreo, 1 o primeiro pavimento, -1 o subsolo, 90 a cobertura. Deixe vazio em
-      periferia, canteiro e áreas que não entram na pilha de andares.</div></div>`:''}`;
+      periferia, canteiro e áreas que não entram na pilha de andares.</div></div>`:''}
+    ${un?`<div class="fld"><div class="hint"><b>Tipo</b> diz como o local entra na obra:
+      <b>pavimento</b> é o andar inteiro (apontamento macro, "2º pavimento - Torre BC"),
+      <b>unidade</b> é o apartamento ("201 B") e precisa de <b>Pertence a</b> apontando
+      para o seu pavimento, <b>area</b> fica fora da pilha de andares. O pavimento soma o
+      que foi lançado nele mais o que foi lançado nas suas unidades.</div></div>`
+    :`<div class="fld"><div class="hint">Rode a migração 008 para separar os apartamentos
+      por pavimento.</div></div>`}`;
   if(e) ligarSalvar('cl-tab','prod_locais', carregarCadastros);
 }
 function lerLinha(tr){
   const o = {};
   tr.querySelectorAll('[data-k]').forEach(i=>{
     const k = i.dataset.k; let v = i.value;
-    if(i.type==='number') v = v===''?null:Number(v);
+    if(i.type==='number' || i.dataset.num) v = v===''?null:Number(v);
     else v = (v||'').trim() || null;
     o[k] = v;
   });
@@ -1458,8 +1654,21 @@ $('cs-novo').onclick = () => {
   novoRegistro('prod_servicos', {codigo:cod.trim().toUpperCase(), nome:nome.trim(), unidade:un.trim()}, tabServ);
 };
 $('cl-novo').onclick = () => {
-  const nome = prompt('Nome do local / frente:'); if(!nome) return;
-  novoRegistro('prod_locais', {nome:nome.trim(), ordem:50}, tabLoc);
+  const nome = prompt('Nome do local, pavimento ou apartamento (ex.: 301 B):'); if(!nome) return;
+  const reg = {nome:nome.trim(), ordem:50};
+  const pais = locaisPai().slice().sort((a,b)=>-ordenaAndar(a,b));
+  if(pais.length && confirm('É um apartamento dentro de um pavimento?\n\nOK = apartamento   |   Cancelar = pavimento ou área')){
+    const lista = pais.map((p,i)=>(i+1)+' - '+p.nome).join('\n');
+    const esc1 = prompt('A que pavimento ele pertence?\n\n'+lista+'\n\nDigite o número:');
+    const p = pais[Number(esc1)-1];
+    if(!p) return toast('Pavimento não reconhecido: nada foi criado', true);
+    reg.pai_id = p.id; reg.tipo = 'unidade'; reg.nivel = p.nivel;
+    reg.pavimento = p.pavimento;
+    const m = reg.nome.match(/([A-Za-z])\s*$/);
+    reg.torre = m ? m[1].toUpperCase() : p.torre;
+    reg.ordem = 1000 + (Number(p.nivel)||0)*10;
+  }
+  novoRegistro('prod_locais', reg, tabLoc);
 };
 
 /* ---------- conexao e instalacao ---------- */

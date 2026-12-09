@@ -8,7 +8,8 @@ Obra Villa Ninita (Poço da Panela, Recife/PE — Rio Ave).
 
 1. **Banco:** Supabase > SQL Editor > rode, nesta ordem,
    `migracoes/004_producao_valores.sql`, `migracoes/005_programacao_rup.sql`,
-   `migracoes/006_atividades_automaticas.sql` e `migracoes/007_locais_torre_nivel.sql`.
+   `migracoes/006_atividades_automaticas.sql`, `migracoes/007_locais_torre_nivel.sql`
+   e `migracoes/008_unidades.sql`.
    Pode rodar de novo quando quiser: não duplicam dados. Sem a 006 o app continua
    funcionando, mas avisa na tela que o vínculo automático está desligado.
 2. **Seu login:** crie o usuário em Authentication > Users e rode, trocando o e-mail:
@@ -60,14 +61,46 @@ A aba tem duas visões: **Esquema por torre** (a pilha, para olhar rápido) e
 **Tabela por local** (início, 1º e último lançamento, fim previsto, realizado e avanço
 de todas as atividades, agrupadas por andar — é a visão que imprime bem para reunião).
 
+### Pavimento e apartamento
+
+O local tem três tipos (coluna `tipo` em `prod_locais`):
+
+| tipo | exemplo | para que serve |
+|---|---|---|
+| `pavimento` | `2º pavimento - Torre BC` | apontamento macro, do andar inteiro |
+| `unidade` | `201 B`, `202 C` | apontamento de um apartamento; aponta para o seu pavimento em `pai_id` |
+| `area` | Periferia, Guarita, Canteiro | fica fora da pilha de andares |
+
+Os dois jeitos convivem: o mesmo serviço pode ser lançado no pavimento inteiro num dia
+e apartamento por apartamento no outro. **O pavimento soma os dois.** Na lista de
+locais do lançamento as unidades aparecem indentadas sob o seu pavimento, agrupadas
+por torre, então escolher `201 B` ou `2º pavimento inteiro` é o mesmo gesto.
+
+Torre B e Torre C dividem o mesmo pavimento (`... - Torre BC`), que é como a obra está
+cadastrada; cada unidade guarda a sua torre real (A, B ou C) na coluna `torre`.
+
+No esquema, o andar aberto mostra três blocos: o **resumo por serviço** (o andar somado),
+o que foi **apontado no pavimento inteiro** e a lista **por unidade**, cada apartamento
+abrindo com início e fim das suas atividades. Na tabela, a coluna **Onde** diz se aquela
+linha veio do pavimento inteiro ou de um apartamento.
+
+A migração 008 cadastra os 46 apartamentos do empreendimento (Torre A com 2 por andar do
+térreo ao 7º; Torres B e C com 2 por andar até o 6º e 1 no 7º) e liga cada um ao seu
+pavimento. Unidade nova ou a menos: Cadastros > Locais.
+
 ### Como o avanço do andar é calculado
 
 O lançamento **acumula por local e serviço**: cada apontamento soma no total daquela
 atividade, que é a dupla serviço + local. O avanço de uma atividade é
-`realizado ÷ quantidade prevista`. O avanço do andar segue esta ordem:
+`realizado ÷ quantidade prevista`.
 
-1. se alguma atividade do andar tem quantidade prevista, o andar mostra a **média**
-   dessas atividades — quem não tem previsto fica de fora da conta;
+Antes de medir o andar, o app **soma por serviço** tudo que pertence àquele pavimento —
+o apontado nele mesmo mais o apontado nas suas unidades — e compara com a soma dos
+previstos. Sem isso um serviço lançado em quatro apartamentos contaria quatro vezes na
+média e um lançado só no macro contaria uma. O avanço do andar segue esta ordem:
+
+1. se algum serviço do andar tem quantidade prevista, o andar mostra a **média**
+   desses serviços — quem não tem previsto fica de fora da conta;
 2. sem nenhum previsto, mas com atividade concluída, usa `concluídas ÷ total`;
 3. sem base nenhuma, mostra **"-"**, não 0%. Zero por cento diria que nada andou,
    e não é verdade: só não há contra o que comparar.
@@ -76,7 +109,7 @@ Por isso a porcentagem muda de duas formas ao longo do tempo: sobe quando entra
 lançamento (o numerador cresce) e **muda de patamar quando você cadastra ou corrige a
 quantidade prevista** (o denominador muda).
 
-Hoje a média é simples: um serviço pequeno pesa igual a um grande. Quando a EAP trouxer
+Hoje a média entre serviços é simples: chapisco pesa igual a alvenaria. Quando a EAP trouxer
 o quantitativo por pavimento, o certo é trocar por **média ponderada** — o peso natural
 em obra é o homem-hora previsto de cada serviço (quantidade prevista × RUP de
 referência), que é o que aproxima o avanço físico do avanço de prazo.
@@ -150,7 +183,7 @@ config.js       URL e chave publicável do Supabase (único arquivo a mudar de p
 app.js          regras, fila offline e acesso ao banco
 sw.js           abre o app sem internet
 manifest.json   instalação na tela inicial do celular
-migracoes/      004 a 007 são deste módulo; 002 e 003 são da versão anterior
+migracoes/      004 a 008 são deste módulo; 002 e 003 são da versão anterior
 testes/         teste da interface e o Supabase falso que ele usa
 OPERACAO.md     o que fazer quando algo quebra, como desfazer e como fazer backup
 ```
