@@ -349,6 +349,45 @@ function checa(nome, cond, extra){
           === '101 B, 102 B, 101 C, 102 C',
         (await pavBC.locator('.uni .nv').allInnerTexts()).join(', '));
   await p.screenshot({path: path.join(TELAS,'9-planta.png'), fullPage:true});
+
+  /* ---------- 8. lancar em um apartamento, nao no andar ---------- */
+  await p.click('nav button[data-view="lancar"]');
+  await p.waitForTimeout(400);
+  await p.selectOption('#f-servico', {label:'ALV-02 - Elevação de alvenaria'});
+  await p.selectOption('#f-local', {label:'201 B'});
+  await p.fill('#f-data', '2026-12-03');
+  await p.dispatchEvent('#f-data', 'change');
+  await p.fill('#f-total', '15');
+  await p.locator('#lista-colab .pk input[type=checkbox]').nth(0).check();
+  await p.waitForTimeout(200);
+  await p.click('#b-salvar');
+  await p.waitForTimeout(900);
+  const db2 = await p.evaluate(() => window.__VN_DB);
+  const ap201 = db2.prod_locais.find(l => l.nome === '201 B');
+  const lanc = db2.prod_apontamentos.find(a => Number(a.local_id) === Number(ap201.id));
+  checa('lançamento gravado no apartamento, não no andar', !!lanc,
+        lanc ? 'local_id ' + lanc.local_id : 'nao gravou');
+  const at201 = lanc && db2.prod_atividades.find(a => a.id === lanc.atividade_id);
+  checa('o apartamento ganhou a sua própria atividade',
+        !!at201 && Number(at201.local_id) === Number(ap201.id) && /201 B/.test(at201.titulo),
+        at201 ? at201.titulo : 'sem atividade');
+  // e o 2º pavimento da Torre BC tem de mostrar esse lancamento, pelo apartamento
+  await p.click('nav button[data-view="obra"]');
+  await p.waitForTimeout(700);
+  await p.click('#o-fechar-tudo');
+  await p.waitForTimeout(200);
+  const bc2 = p.locator('.torre').filter({hasText:'TORRE BC'}).first()
+    .locator('.andar').filter({hasText:'2º pavimento'}).first();
+  checa('o andar enxerga o lançamento feito no apartamento',
+        (await bc2.locator('.andar-ln').innerText()).toLowerCase().includes('1/4 unidades'),
+        (await bc2.locator('.andar-ln').innerText()).replace(/\n/g,' '));
+  await bc2.locator('.andar-ln').click();
+  await p.waitForTimeout(300);
+  const u201 = bc2.locator('.uni').filter({hasText:'201 B'}).first();
+  checa('o apartamento aparece com a sua atividade',
+        (await u201.locator('.uni-ln').innerText()).toLowerCase().includes('1 atividade'),
+        (await u201.locator('.uni-ln').innerText()).replace(/\n/g,' '));
+  await p.screenshot({path: path.join(TELAS,'10-lanc-apto.png'), fullPage:true});
   await p.screenshot({path: path.join(TELAS,'5-cadastro-locais.png'), fullPage:true});
 
   /* ---------- 7. tela larga ---------- */
