@@ -182,7 +182,7 @@ tr.grupo td{background:var(--brand-soft);color:var(--brand-2);font-weight:700;
 .act.s-and .st{background:var(--accent-soft);color:#8A5612}
 .act.s-con .st{background:var(--ok-soft);color:var(--ok)}
 .act.s-par .st{background:var(--warn-soft);color:var(--warn)}
-.act .acts-b{margin-top:10px;display:flex;gap:7px}
+.act .acts-b{margin-top:10px;display:flex;gap:7px;flex-wrap:wrap}
 
 /* ---------- semana ---------- */
 .card.dia>h3{display:flex;align-items:center;gap:8px;text-transform:capitalize;
@@ -348,3 +348,12 @@ nav button.on svg{stroke-width:2.2}
 .uni.on .uni-det{display:block}
 @media(max-width:560px){.uni .pbw{width:24%;max-width:none}.uni .nv{min-width:60px;font-size:11.5px}}
 @media print{.uni-det{display:block}.uni .chev{display:none}}
+
+/* --- seletor de status no proprio cartao da atividade --- */
+.st-sel{min-height:38px;padding:7px 28px 7px 11px;font-size:13px;font-weight:650;
+  border-radius:var(--r-sm);border:1.5px solid var(--brand);color:var(--brand);
+  background:var(--surface) no-repeat right 9px center/9px 6px;
+  background-image:url("data:image/svg+xml;charset=utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 6'%3E%3Cpath d='M0 0h9L4.5 6z' fill='%230E4C45'/%3E%3C/svg%3E");
+  -webkit-appearance:none;appearance:none;width:auto;max-width:150px}
+.st-sel:disabled{opacity:.55}
+@media print{.st-sel{display:none}}

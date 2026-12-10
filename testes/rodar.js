@@ -172,6 +172,33 @@ function checa(nome, cond, extra){
         (await p.locator('#a-lista .act').count()) + ' cartoes');
   await p.selectOption('#a-filtro-loc', '');
 
+  /* ---------- 4b. status direto no cartao ---------- */
+  const alv = p.locator('#a-lista .act')
+    .filter({hasText:'Elevação de alvenaria - 1º pavimento'}).first();
+  checa('cartão da atividade tem seletor de status',
+        await alv.locator('.st-sel').count() === 1);
+  checa('seletor mostra o status atual',
+        await alv.locator('.st-sel').inputValue() === 'Em andamento',
+        await alv.locator('.st-sel').inputValue());
+  await alv.locator('.st-sel').selectOption('Concluída');
+  await p.waitForTimeout(700);
+  let at1 = await p.evaluate(() => window.__VN_DB.prod_atividades.find(a=>a.id===1));
+  checa('marcar Concluída grava o status', at1.status === 'Concluída', at1.status);
+  // fim real = ultimo dia lancado (01/12), nao a data de hoje
+  checa('Concluída usa o último lançamento como fim real',
+        at1.data_fim_real === '2026-12-01', String(at1.data_fim_real));
+  const alv2 = p.locator('#a-lista .act')
+    .filter({hasText:'Elevação de alvenaria - 1º pavimento'}).first();
+  checa('cartão recarrega com o status novo',
+        (await alv2.locator('.st').innerText()).trim().toLowerCase() === 'concluída',
+        await alv2.locator('.st').innerText());
+  await alv2.locator('.st-sel').selectOption('Em andamento');
+  await p.waitForTimeout(700);
+  at1 = await p.evaluate(() => window.__VN_DB.prod_atividades.find(a=>a.id===1));
+  checa('reabrir volta para Em andamento e tira o fim real',
+        at1.status === 'Em andamento' && at1.data_fim_real == null,
+        at1.status + ' / fim real ' + String(at1.data_fim_real));
+
   /* ---------- 5. OBRA: esquema vertical ---------- */
   await p.click('nav button[data-view="obra"]');
   await p.waitForTimeout(500);

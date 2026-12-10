@@ -49,6 +49,30 @@ Ao salvar um lançamento, o banco faz três coisas sem ninguém pedir:
 
 Quem lança offline não perde nada: o vínculo é feito no banco, quando a fila sobe.
 
+## Status da atividade
+
+Cada atividade tem um status: **Não iniciada**, **Em andamento**, **Paralisada** e
+**Concluída**. Ele fica num seletor no próprio cartão da atividade, nas abas
+**Atividades** e **Obra** — não precisa abrir o formulário de edição.
+
+Ao marcar **Concluída**, o app grava o **fim real** como o último dia lançado (é o fim de
+verdade em obra); só usa a data de hoje se a atividade não tiver lançamento nenhum.
+Reabrindo para **Em andamento**, o fim real sai, porque a atividade não terminou mais.
+Marcar **Em andamento** numa atividade sem início preenche o início com o primeiro
+lançamento, ou com hoje.
+
+O status muda sozinho em dois momentos: a atividade nasce **Em andamento** quando o
+primeiro lançamento a abre, e uma **Não iniciada** passa a **Em andamento** no primeiro
+lançamento. Nunca sai sozinha de **Concluída** — reabrir é decisão sua.
+
+Depois de concluir uma atividade cadastrada à mão, um lançamento novo naquele serviço e
+local **não a reabre**: o banco abre uma atividade automática ao lado. É de propósito,
+para o fechamento não ser desfeito por um apontamento atrasado.
+
+Só a engenharia grava atividade (política `ativ_escrita`), então o seletor só aparece
+para ela. Para o encarregado também poder mudar o status, troque a política no SQL
+Editor — mas aí ele passa a poder editar e excluir atividade também.
+
 ## Esquema vertical da obra
 
 A aba **Obra** monta cada torre como uma pilha de andares, de cima para baixo. Cada faixa

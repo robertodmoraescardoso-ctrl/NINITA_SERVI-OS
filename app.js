@@ -1044,6 +1044,16 @@ $('a-filtro-loc').onchange = renderAtividades;
 $('a-atualizar').onclick = () => { S.lanc.clear(); carregarAtividades(); };
 
 const ordemSt = {'Em andamento':0, 'Paralisada':1, 'Não iniciada':2, 'Concluída':3};
+const STATUS = ['Não iniciada','Em andamento','Paralisada','Concluída'];
+/* Seletor de status no proprio cartao: marcar "Concluída" ou devolver para
+   "Em andamento" sem abrir o formulario de edicao. So a engenharia grava
+   atividade (politica ativ_escrita), entao o seletor so aparece para ela. */
+function htmlStatusSel(a){
+  if(!eng()) return '';
+  return `<select class="st-sel" data-st="${a.id}" title="Mudar o status desta atividade">
+    ${STATUS.map(x=>`<option${x===a.status?' selected':''}>${esc(x)}</option>`).join('')}
+  </select>`;
+}
 /* Filtrar por um pavimento tem de trazer o que foi apontado nele e tambem
    nos seus apartamentos; senao a unidade some da lista e parece que nao
    foi lancada. Filtrar por uma unidade traz so ela. */
@@ -1093,6 +1103,7 @@ function cardAtividade(a){
       <span class="pct">${nf(av*100,0)}%</span></div>`:''}
     ${a.observacao?`<div class="sub" style="margin:9px 0 0">${esc(a.observacao)}</div>`:''}
     <div class="acts-b">
+      ${htmlStatusSel(a)}
       ${n?`<button class="btn sec sm" data-vl="${a.id}">Lançamentos (${n})</button>`:''}
       ${a.local_id?`<button class="btn sec sm" data-lc="${a.local_id}"
         data-sv="${a.servico_id||''}">Lançar aqui</button>`:''}
@@ -1111,6 +1122,33 @@ function ligarAcoesAtiv(box){
     const { error } = await sb.from('prod_atividades').delete().eq('id',Number(b.dataset.ex));
     if(error) return toast(error.message, true);
     toast('Atividade excluída'); S.lanc.clear(); carregarAtividades();
+  });
+  box.querySelectorAll('[data-st]').forEach(sel=>{
+    const antes = sel.value;
+    sel.onchange = async () => {
+      const id = Number(sel.dataset.st), novo = sel.value;
+      const a = ATIV.concat(OBRA).find(x=>x.id===id) || {};
+      if(!navigator.onLine){ sel.value = antes;
+        return toast('Mudar o status precisa de internet', true); }
+      const reg = { status: novo };
+      /* Finalizar precisa de data de fim: usa o último dia lançado, que é o
+         fim de verdade em obra, e só cai para hoje se não houver lançamento.
+         Reabrindo, a data de fim sai - a atividade não terminou mais. */
+      if(novo === 'Concluída' && !a.data_fim_real)
+        reg.data_fim_real = a.ultimo_lancamento || hojeISO();
+      if(novo !== 'Concluída' && a.data_fim_real) reg.data_fim_real = null;
+      if(novo === 'Em andamento' && !a.data_inicio)
+        reg.data_inicio = a.primeiro_lancamento || hojeISO();
+      sel.disabled = true;
+      const { error } = await sb.from('prod_atividades').update(reg).eq('id', id);
+      sel.disabled = false;
+      if(error){ sel.value = antes; return toast(error.message, true); }
+      toast(novo === 'Concluída'
+        ? 'Atividade concluída em ' + dmy(reg.data_fim_real || a.data_fim_real)
+        : 'Status: ' + novo);
+      S.lanc.clear();
+      sel.closest('#o-predio') ? carregarObra() : carregarAtividades();
+    };
   });
   box.querySelectorAll('[data-lc]').forEach(b=>b.onclick=()=>
     lancarEm(b.dataset.lc, b.dataset.sv));
@@ -1532,6 +1570,7 @@ function miniAtividade(a){
       <div class="pb ${av>=1?'ok':'ac'}"><i style="width:${(av*100).toFixed(0)}%"></i></div>
       <span class="pct">${nf(av*100,0)}%</span></div>`:''}
     <div class="acts-b">
+      ${htmlStatusSel(a)}
       ${n?`<button class="btn sec sm" data-vl="${a.id}">Lançamentos (${n})</button>`:''}
       <button class="btn sec sm" data-lc="${a.local_id||''}" data-sv="${a.servico_id||''}">Lançar aqui</button>
     </div>
