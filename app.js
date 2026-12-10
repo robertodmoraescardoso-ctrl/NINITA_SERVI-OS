@@ -122,7 +122,7 @@ function htmlOpcoesLocal(){
     const corpo = andares.map(l=>{
       const us = unid.get(l.id) || [];
       return `<option value="${l.id}">${esc(l.nome)}${us.length?' · pavimento inteiro':''}</option>`
-        + us.map(u=>`<option value="${u.id}">&nbsp;&nbsp;&nbsp;${esc(u.nome)}</option>`).join('');
+        + us.map(u=>`<option value="${u.id}">${esc(u.nome)}</option>`).join('');
     }).join('');
     return `<optgroup label="${esc(t==='—' ? 'Outros locais' : 'Torre '+t)}">${corpo}</optgroup>`;
   }).join('');
