@@ -22,12 +22,19 @@ const T = {
     {servico_id:3, categoria:'Profissional', valor:5},  {servico_id:3, categoria:'Servente', valor:2}
   ],
   prod_locais: [
-    {id:1, nome:'Térreo - Torre A', torre:'A', pavimento:'Térreo', nivel:0, ordem:10, ativo:true},
-    {id:2, nome:'1º pavimento - Torre A', torre:'A', pavimento:'1º', nivel:1, ordem:20, ativo:true},
-    {id:3, nome:'2º pavimento - Torre A', torre:'A', pavimento:'2º', nivel:2, ordem:30, ativo:true},
-    {id:4, nome:'Térreo - Torre BC', torre:'BC', pavimento:'Térreo', nivel:0, ordem:11, ativo:true},
-    {id:5, nome:'1º pavimento - Torre BC', torre:'BC', pavimento:'1º', nivel:1, ordem:21, ativo:true},
-    {id:6, nome:'Periferia', torre:null, pavimento:null, nivel:null, ordem:80, ativo:true}
+    {id:1, nome:'Térreo - Torre A', torre:'A', pavimento:'Térreo', nivel:0, ordem:10, ativo:true, tipo:'pavimento', pai_id:null},
+    {id:2, nome:'1º pavimento - Torre A', torre:'A', pavimento:'1º', nivel:1, ordem:20, ativo:true, tipo:'pavimento', pai_id:null},
+    {id:3, nome:'2º pavimento - Torre A', torre:'A', pavimento:'2º', nivel:2, ordem:30, ativo:true, tipo:'pavimento', pai_id:null},
+    {id:4, nome:'Térreo - Torre BC', torre:'BC', pavimento:'Térreo', nivel:0, ordem:11, ativo:true, tipo:'pavimento', pai_id:null},
+    {id:5, nome:'1º pavimento - Torre BC', torre:'BC', pavimento:'1º', nivel:1, ordem:21, ativo:true, tipo:'pavimento', pai_id:null},
+    {id:6, nome:'Periferia', torre:null, pavimento:null, nivel:null, ordem:80, ativo:true, tipo:'area', pai_id:null},
+    // cadastro pela metade de proposito: torre e nivel so existem no nome
+    {id:7, nome:'3º pavimento - Torre A', torre:null, pavimento:null, nivel:null, ordem:40, ativo:true, tipo:'pavimento', pai_id:null},
+    // apartamentos (migracao 008): penduram no pavimento pelo pai_id
+    {id:8,  nome:'101 A', torre:'A', pavimento:'1º', nivel:1, ordem:1011, ativo:true, tipo:'unidade', pai_id:2},
+    {id:9,  nome:'102 A', torre:'A', pavimento:'1º', nivel:1, ordem:1012, ativo:true, tipo:'unidade', pai_id:2},
+    {id:10, nome:'101 B', torre:null, pavimento:null, nivel:null, ordem:1013, ativo:true, tipo:null, pai_id:null},
+    {id:11, nome:'101 C', torre:'C', pavimento:'1º', nivel:1, ordem:1015, ativo:true, tipo:'unidade', pai_id:5}
   ],
   prod_atividades: [
     {id:1, titulo:'Elevação de alvenaria - 1º pavimento - Torre A', servico_id:2, local_id:2,
@@ -38,7 +45,15 @@ const T = {
      status:'Concluída', quantidade_prevista:200, observacao:null, origem:'manual'},
     {id:3, titulo:'Marcação de alvenaria - 2º pavimento - Torre A', servico_id:1, local_id:3,
      responsavel:null, data_inicio:null, data_fim_prevista:'2026-12-20', data_fim_real:null,
-     status:'Paralisada', quantidade_prevista:null, observacao:'Aguardando liberação da laje', origem:'manual'}
+     status:'Paralisada', quantidade_prevista:null, observacao:'Aguardando liberação da laje', origem:'manual'},
+    {id:4, titulo:'Mestras - 3º pavimento - Torre A', servico_id:1, local_id:7,
+     responsavel:null, data_inicio:'2026-12-01', data_fim_prevista:null, data_fim_real:null,
+     status:'Em andamento', quantidade_prevista:null, observacao:null, origem:'manual'},
+    // mesmo servico da atividade 1, mas apontado dentro do apartamento 102 A:
+    // o 1º pavimento da Torre A tem de somar os dois
+    {id:5, titulo:'Elevação de alvenaria - 102 A', servico_id:2, local_id:9,
+     responsavel:null, data_inicio:'2026-12-01', data_fim_prevista:'2026-12-15', data_fim_real:null,
+     status:'Em andamento', quantidade_prevista:100, observacao:null, origem:'manual'}
   ],
   prod_apontamentos: [
     {id:1, data:'2026-11-24', servico_id:2, local_id:2, modo:'equipe', quantidade_total:24,
@@ -46,7 +61,11 @@ const T = {
     {id:2, data:'2026-11-25', servico_id:2, local_id:2, modo:'equipe', quantidade_total:30,
      observacao:'Chuva pela manhã', atividade_id:1, uid_local:'a2'},
     {id:3, data:'2026-11-26', servico_id:3, local_id:1, modo:'equipe', quantidade_total:95,
-     observacao:null, atividade_id:2, uid_local:'a3'}
+     observacao:null, atividade_id:2, uid_local:'a3'},
+    {id:4, data:'2026-11-27', servico_id:1, local_id:7, modo:'equipe', quantidade_total:18,
+     observacao:null, atividade_id:4, uid_local:'a4'},
+    {id:5, data:'2026-12-01', servico_id:2, local_id:9, modo:'equipe', quantidade_total:40,
+     observacao:null, atividade_id:5, uid_local:'a5'}
   ],
   prod_apontamento_itens: [
     {id:1, apontamento_id:1, colaborador_id:1, quantidade:12, horas:8},
@@ -54,7 +73,9 @@ const T = {
     {id:3, apontamento_id:2, colaborador_id:1, quantidade:15, horas:8},
     {id:4, apontamento_id:2, colaborador_id:2, quantidade:15, horas:8},
     {id:5, apontamento_id:3, colaborador_id:1, quantidade:50, horas:8},
-    {id:6, apontamento_id:3, colaborador_id:3, quantidade:45, horas:8}
+    {id:6, apontamento_id:3, colaborador_id:3, quantidade:45, horas:8},
+    {id:7, apontamento_id:4, colaborador_id:2, quantidade:18, horas:8},
+    {id:8, apontamento_id:5, colaborador_id:1, quantidade:40, horas:8}
   ],
   prod_programacao: [
     {id:1, data:'2026-11-24', servico_id:2, local_id:2, colaborador_ids:[1,2], meta_quantidade:24,
@@ -176,6 +197,7 @@ function vwAtividades(){
     return {...a, servico_codigo:s?s.codigo:null, servico:s?s.nome:null, unidade:s?s.unidade:null,
       meta_dia:s?s.meta_dia:null, local:l?l.nome:null, torre:l?l.torre:null,
       pavimento:l?l.pavimento:null, nivel:l?l.nivel:null, local_ordem:l?l.ordem:null,
+      local_pai_id:l?(l.pai_id??null):null, local_tipo:l?(l.tipo??null):null,
       lancamentos:aps.length, dias_lancados:new Set(datas).size,
       primeiro_lancamento:datas[0]||null, ultimo_lancamento:datas[datas.length-1]||null,
       qtd_realizada: itens.length?q:null, hh_realizado: itens.length?h:null,
