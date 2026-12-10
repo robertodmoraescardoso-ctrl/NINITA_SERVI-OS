@@ -354,6 +354,13 @@ function checa(nome, cond, extra){
   await p.click('nav button[data-view="lancar"]');
   await p.waitForTimeout(400);
   await p.selectOption('#f-servico', {label:'ALV-02 - Elevação de alvenaria'});
+  // a lista de locais e remontada depois do cadastro da planta: espera ela chegar,
+  // em vez de confiar num waitForTimeout (em maquina lenta nao dava tempo)
+  await p.waitForFunction(() => {
+    const s = document.getElementById('f-local');
+    return !!s && [...s.options].some(o =>
+      o.textContent.replace(/\u00a0/g, ' ').trim() === '201 B');
+  }, null, {timeout: 20000});
   await p.selectOption('#f-local', {label:'201 B'});
   await p.fill('#f-data', '2026-12-03');
   await p.dispatchEvent('#f-data', 'change');
