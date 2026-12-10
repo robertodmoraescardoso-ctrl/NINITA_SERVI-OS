@@ -1,5 +1,13 @@
 -- =====================================================================
 -- VILLA NINITA - UNIDADES (APARTAMENTOS) POR PAVIMENTO (migracao 008)
+--
+-- ESTA MIGRACAO E OPCIONAL. O caminho mais simples e o botao
+-- "Gerar apartamentos" em Cadastros > Locais: ele cadastra os mesmos 46
+-- apartamentos pelo proprio app, sem SQL. O app liga o apartamento ao
+-- pavimento pelo nome ("201 B" = apto 01 do 2º pavimento da Torre B),
+-- entao as colunas pai_id e tipo abaixo sao so para deixar o vinculo
+-- gravado no banco e editavel em Cadastros.
+--
 -- Cole no SQL Editor do Supabase e execute. Pode rodar mais de uma vez:
 -- nada e duplicado e nada que voce ja cadastrou e sobrescrito.
 -- Depende da 004. Ja inclui o que a 006 e a 007 fazem nos locais, entao

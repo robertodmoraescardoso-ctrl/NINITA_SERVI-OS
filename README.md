@@ -8,8 +8,8 @@ Obra Villa Ninita (Poço da Panela, Recife/PE — Rio Ave).
 
 1. **Banco:** Supabase > SQL Editor > rode, nesta ordem,
    `migracoes/004_producao_valores.sql`, `migracoes/005_programacao_rup.sql`,
-   `migracoes/006_atividades_automaticas.sql`, `migracoes/007_locais_torre_nivel.sql`
-   e `migracoes/008_unidades.sql`.
+   `migracoes/006_atividades_automaticas.sql` e `migracoes/007_locais_torre_nivel.sql`.
+   A `008_unidades.sql` é opcional — veja *Pavimento e apartamento*.
    Pode rodar de novo quando quiser: não duplicam dados. Sem a 006 o app continua
    funcionando, mas avisa na tela que o vínculo automático está desligado.
 2. **Seu login:** crie o usuário em Authentication > Users e rode, trocando o e-mail:
@@ -84,9 +84,19 @@ o que foi **apontado no pavimento inteiro** e a lista **por unidade**, cada apar
 abrindo com início e fim das suas atividades. Na tabela, a coluna **Onde** diz se aquela
 linha veio do pavimento inteiro ou de um apartamento.
 
-A migração 008 cadastra os 46 apartamentos do empreendimento (Torre A com 2 por andar do
-térreo ao 7º; Torres B e C com 2 por andar até o 6º e 1 no 7º) e liga cada um ao seu
-pavimento. Unidade nova ou a menos: Cadastros > Locais.
+**Não precisa de SQL.** O vínculo sai do próprio nome: `201 B` é o apto 01 do 2º
+pavimento da Torre B, `001 A` é o 01 do térreo da Torre A. Cadastrar um apartamento é um
+INSERT comum, nas colunas que já existem.
+
+Em **Cadastros > Locais** o botão **Gerar apartamentos** cria a planta inteira de uma vez:
+os 16 pavimentos (térreo ao 7º, Torre A e Torre BC) e os 46 apartamentos — Torre A com 2
+por andar do térreo ao 7º; Torres B e C com 2 por andar até o 6º e 1 no 7º. Ele mostra
+antes o que vai criar, pula o que já existe e pode ser clicado de novo sem duplicar nada.
+Unidade a mais ou a menos depois disso: na mesma tela.
+
+A migração `008_unidades.sql` faz o mesmo pelo SQL Editor e ainda grava o vínculo nas
+colunas `tipo` e `pai_id`, o que torna o "Pertence a" editável em Cadastros. É opcional:
+sem ela o app funciona igual, lendo o nome.
 
 ### Como o avanço do andar é calculado
 

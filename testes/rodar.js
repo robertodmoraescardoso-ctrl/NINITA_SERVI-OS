@@ -280,6 +280,48 @@ function checa(nome, cond, extra){
   await p.waitForTimeout(250);
   checa('Cadastros > Locais tem a coluna Nivel',
         (await p.locator('#cl-tab thead').innerText()).toLowerCase().includes('nível'));
+
+  /* ---------- 7. planta: gerar os 46 apartamentos ---------- */
+  const antes = await p.evaluate(() => window.__VN_DB.prod_locais.length);
+  p.once('dialog', d => d.accept());
+  await p.click('#cl-planta');
+  await p.waitForTimeout(900);
+  const locais = await p.evaluate(() => window.__VN_DB.prod_locais);
+  const aptos = locais.filter(l => /^\d{3} [A-C]$/.test(String(l.nome||'').trim()));
+  checa('Gerar apartamentos cadastra os 46', aptos.length === 46,
+        aptos.length + ' apartamentos (antes havia ' + antes + ' locais)');
+  checa('gera 701 B e 701 C uma vez cada, e 702 A',
+        aptos.filter(a=>a.nome==='701 B').length === 1 &&
+        !aptos.some(a=>a.nome==='702 B') && aptos.some(a=>a.nome==='702 A'));
+  checa('não duplica o que já existia',
+        locais.filter(l => l.nome === '101 A').length === 1);
+  // 101 B foi semeado sem pai_id de proposito: ele se liga pelo nome
+  checa('cada apartamento criado aponta para o seu pavimento',
+        aptos.filter(a => a.pai_id == null).map(a=>a.nome).join(', ') === '101 B',
+        aptos.filter(a=>a.pai_id==null).map(a=>a.nome).join(', ') || 'todos ligados');
+  // roda de novo: nao pode criar nada
+  p.once('dialog', d => d.accept());
+  await p.click('#cl-planta');
+  await p.waitForTimeout(700);
+  const depois = await p.evaluate(() => window.__VN_DB.prod_locais.length);
+  checa('rodar de novo não duplica', depois === locais.length,
+        depois + ' vs ' + locais.length);
+  await p.click('nav button[data-view="obra"]');
+  await p.waitForTimeout(600);
+  await p.click('#o-fechar-tudo');
+  await p.waitForTimeout(200);
+  const bc = p.locator('.torre').filter({hasText:'TORRE BC'}).first();
+  checa('esquema montou as 8 lajes da Torre BC',
+        (await bc.locator('.andar > .andar-ln').count()) === 8,
+        (await bc.locator('.andar > .andar-ln .nv').allInnerTexts()).join(', '));
+  await bc.locator('.andar').filter({hasText:'1º pavimento'}).first().locator('.andar-ln').click();
+  await p.waitForTimeout(300);
+  const pavBC = bc.locator('.andar').filter({hasText:'1º pavimento'}).first();
+  checa('1º pavimento da Torre BC junta os aptos das duas torres',
+        (await pavBC.locator('.uni .nv').allInnerTexts()).map(x=>x.trim()).join(', ')
+          === '101 B, 102 B, 101 C, 102 C',
+        (await pavBC.locator('.uni .nv').allInnerTexts()).join(', '));
+  await p.screenshot({path: path.join(TELAS,'9-planta.png'), fullPage:true});
   await p.screenshot({path: path.join(TELAS,'5-cadastro-locais.png'), fullPage:true});
 
   /* ---------- 7. tela larga ---------- */

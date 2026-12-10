@@ -35,11 +35,15 @@ const frac = v => v==null||isNaN(v) ? null : Math.max(0, Math.min(1, Number(v)))
 function torreDoLocal(l){
   const col = (l.torre||'').trim();
   if(col) return col;
+  const u = unidadePeloNome(l);
+  if(u) return u.torre;
   const m = String(l.nome||'').match(/torre\s+([A-Za-zÀ-ÿ0-9]+)\s*$/i);
   return m ? m[1].toUpperCase() : '';
 }
 function nivelDoLocal(l){
   if(l.nivel != null && l.nivel !== '' && !isNaN(l.nivel)) return Number(l.nivel);
+  const u = unidadePeloNome(l);
+  if(u) return u.nivel;
   const txt = ((l.pavimento||'') + ' ' + (l.nome||'')).toLowerCase();
   if(/subsolo/.test(txt)) return -1;
   if(/t[ée]rreo/.test(txt)) return 0;
@@ -56,12 +60,37 @@ const nomeCurto = l => String(l.nome||'').replace(/\s*[-–]\s*torre\s+\S+\s*$/i
      area       Periferia, Guarita         -> fora da pilha de andares
    A unidade guarda o pavimento em pai_id. Quem nao tem pai_id e pavimento ou
    area, exatamente como era antes da 008 - o app funciona dos dois jeitos. */
-const ehUnidade = l => (l.tipo||'')==='unidade' || l.pai_id != null;
+/* O nome ja diz tudo: "201 B" e o apartamento 01 do 2º pavimento da Torre B;
+   "001 A" e o 01 do terreo da Torre A. Dai o app monta a hierarquia sozinho,
+   mesmo que as colunas tipo e pai_id ainda nao existam no banco - o cadastro
+   do apartamento e um INSERT comum, sem migracao nenhuma. */
+function unidadePeloNome(l){
+  const m = String(l.nome||'').trim().match(/^(\d)(\d{2})\s*([A-Ca-c])$/);
+  if(!m) return null;
+  const t = m[3].toUpperCase();
+  // Torre B e Torre C dividem o pavimento "... - Torre BC"
+  return {nivel: Number(m[1]), apto: m[2], torre: t, torrePav: t==='A' ? 'A' : 'BC'};
+}
+// candidato a pavimento: nao e unidade por nenhum dos tres caminhos
+const ehPavimento = l => (l.tipo||'')!=='unidade' && l.pai_id == null && !unidadePeloNome(l);
+function paiDaUnidade(u){
+  if(u.pai_id != null) return Number(u.pai_id);
+  const d = unidadePeloNome(u);
+  if(!d) return 0;
+  const p = S.loc.find(l => ehPavimento(l)
+    && String(torreDoLocal(l)||'').toUpperCase() === d.torrePav
+    && nivelDoLocal(l) === d.nivel);
+  return p ? Number(p.id) : 0;
+}
+// apartamento orfao (sem o pavimento cadastrado) fica como local comum, para
+// nao sumir da tela enquanto o pavimento nao existir
+const ehUnidade = l => (l.tipo||'')==='unidade' || l.pai_id != null
+  || (!!unidadePeloNome(l) && paiDaUnidade(l) !== 0);
 const locaisPai = () => S.loc.filter(l => !ehUnidade(l));
 function unidadesPorPai(){
   const m = new Map();
   S.loc.filter(ehUnidade).forEach(u=>{
-    const k = u.pai_id ?? 0;
+    const k = paiDaUnidade(u);
     if(!m.has(k)) m.set(k, []);
     m.get(k).push(u);
   });
@@ -1020,7 +1049,7 @@ const ordemSt = {'Em andamento':0, 'Paralisada':1, 'Não iniciada':2, 'Concluíd
    foi lancada. Filtrar por uma unidade traz so ela. */
 function locaisDoFiltro(id){
   const n = Number(id), ids = new Set([n]);
-  S.loc.forEach(l => { if(Number(l.pai_id) === n) ids.add(Number(l.id)); });
+  S.loc.forEach(l => { if(ehUnidade(l) && paiDaUnidade(l) === n) ids.add(Number(l.id)); });
   return ids;
 }
 function renderAtividades(){
@@ -1556,7 +1585,9 @@ function tabServ(){
 }
 function tabLoc(){
   const e = eng(), nv = S.tem006 !== false;     // coluna nivel so existe depois da migracao 006
-  const un = S.loc.some(l => l.pai_id != null || l.tipo);   // 008 rodou
+  const un = S.loc.some(ehUnidade);                          // ha apartamentos cadastrados
+  // colunas da migracao 008; sem elas o vinculo vale pelo nome e nao se edita aqui
+  const temCol = S.loc.some(l => l.pai_id !== undefined || l.tipo !== undefined);
   const pais = locaisPai().slice().sort((a,b)=>-ordenaAndar(a,b));
   const selPai = l => `<select data-k="pai_id" data-num="1" style="max-width:150px">
       <option value="">-</option>
@@ -1574,8 +1605,9 @@ function tabLoc(){
     </tr></thead><tbody>
     ${S.loc.map(l=>`<tr data-id="${l.id}">
       <td>${e?inp('text','nome',esc(l.nome)):esc(l.nome)}</td>
-      ${un?`<td>${e?selTipo(l):esc(l.tipo||'pavimento')}</td>
-           <td>${e?selPai(l):esc((S.loc.find(x=>x.id===l.pai_id)||{}).nome||'-')}</td>`:''}
+      ${un?`<td>${e&&temCol?selTipo(l):esc(l.tipo||(ehUnidade(l)?'unidade':'pavimento'))}</td>
+           <td>${e&&temCol?selPai(l)
+             :esc((S.loc.find(x=>Number(x.id)===paiDaUnidade(l))||{}).nome||'-')}</td>`:''}
       <td>${e?inp('text','torre',esc(l.torre),'style="max-width:68px"'):esc(l.torre||'-')}</td>
       <td>${e?inp('text','pavimento',esc(l.pavimento),'style="max-width:88px"'):esc(l.pavimento||'-')}</td>
       ${nv?`<td class="n">${e?inp('number','nivel',l.nivel,'step="1" style="max-width:72px"')
@@ -1586,13 +1618,16 @@ function tabLoc(){
     ${nv?`<div class="fld"><div class="hint">Nível ordena o esquema vertical da aba Obra:
       0 é o térreo, 1 o primeiro pavimento, -1 o subsolo, 90 a cobertura. Deixe vazio em
       periferia, canteiro e áreas que não entram na pilha de andares.</div></div>`:''}
-    ${un?`<div class="fld"><div class="hint"><b>Tipo</b> diz como o local entra na obra:
+    ${un&&temCol?`<div class="fld"><div class="hint"><b>Tipo</b> diz como o local entra na obra:
       <b>pavimento</b> é o andar inteiro (apontamento macro, "2º pavimento - Torre BC"),
       <b>unidade</b> é o apartamento ("201 B") e precisa de <b>Pertence a</b> apontando
       para o seu pavimento, <b>area</b> fica fora da pilha de andares. O pavimento soma o
       que foi lançado nele mais o que foi lançado nas suas unidades.</div></div>`
-    :`<div class="fld"><div class="hint">Rode a migração 008 para separar os apartamentos
-      por pavimento.</div></div>`}`;
+    :`<div class="fld"><div class="hint">O apartamento se liga ao pavimento pelo próprio
+      nome: <b>201 B</b> é o apto 01 do 2º pavimento da Torre B, e <b>001 A</b> é o 01 do
+      térreo da Torre A. Torre B e Torre C dividem o pavimento "… - Torre BC". O botão
+      <b>Gerar apartamentos</b> cadastra os 46 de uma vez, pulando o que já existe.
+      </div></div>`}`;
   if(e) ligarSalvar('cl-tab','prod_locais', carregarCadastros);
 }
 function lerLinha(tr){
@@ -1653,6 +1688,92 @@ $('cs-novo').onclick = () => {
   const un = prompt('Unidade (m, m², m³, kg, h):'); if(!un) return;
   novoRegistro('prod_servicos', {codigo:cod.trim().toUpperCase(), nome:nome.trim(), unidade:un.trim()}, tabServ);
 };
+/* ---------- gerar a planta de uma vez ----------
+   O empreendimento: Torre A com 2 apartamentos por andar do térreo ao 7º;
+   Torres B e C com 2 por andar até o 6º e 1 no 7º. Total 46.
+   Torre B e Torre C dividem o pavimento "... - Torre BC", que é como a obra
+   já estava cadastrada; cada apartamento guarda a sua torre real.
+   Tudo é INSERT nas colunas que já existem: não depende de migração. */
+function pavimentosPadrao(){
+  const out = [];
+  for(let n = 0; n <= 7; n++) ['A','BC'].forEach(t => out.push({
+    nome: (n===0 ? 'Térreo' : n+'º pavimento') + ' - Torre ' + t,
+    torre: t, pavimento: n===0 ? 'Térreo' : n+'º', nivel: n,
+    ordem: (n+1)*10 + (t==='A' ? 0 : 1), ativo: true
+  }));
+  return out;
+}
+function apartamentosPadrao(){
+  const out = [];
+  for(let n = 0; n <= 7; n++) ['A','B','C'].forEach(t => {
+    const qtd = (n===7 && t!=='A') ? 1 : 2;      // 701 B e 701 C são únicos no 7º
+    for(let u = 1; u <= qtd; u++) out.push({
+      nome: n + String(u).padStart(2,'0') + ' ' + t,
+      torre: t, pavimento: n===0 ? 'Térreo' : n+'º', nivel: n,
+      ordem: 1000 + n*10 + (t==='A' ? 0 : t==='B' ? 2 : 4) + u, ativo: true,
+      torrePav: t==='A' ? 'A' : 'BC'
+    });
+  });
+  return out;
+}
+// insere e, se o banco ainda não tem as colunas novas, repete sem elas
+async function inserirLocais(regs){
+  let r = await sb.from('prod_locais').insert(regs);
+  if(r.error && semView(r.error)){
+    const limpo = regs.map(x => { const {pai_id, tipo, ...resto} = x; return resto; });
+    r = await sb.from('prod_locais').insert(limpo);
+  }
+  if(r.error && semView(r.error)){
+    const limpo = regs.map(x => { const {pai_id, tipo, nivel, ...resto} = x; return resto; });
+    r = await sb.from('prod_locais').insert(limpo);
+  }
+  return r.error;
+}
+$('cl-planta').onclick = async () => {
+  if(!navigator.onLine) return toast('Cadastrar apartamentos precisa de internet', true);
+  const temNome = n => S.loc.some(l => String(l.nome||'').trim().toLowerCase() === n.toLowerCase());
+  const pavsFalta = pavimentosPadrao().filter(p => !S.loc.some(l =>
+    ehPavimento(l) && String(torreDoLocal(l)||'').toUpperCase() === p.torre
+                   && nivelDoLocal(l) === p.nivel));
+  const aptosFalta = apartamentosPadrao().filter(a => !temNome(a.nome));
+  if(!pavsFalta.length && !aptosFalta.length)
+    return toast('Os 46 apartamentos já estão cadastrados');
+  if(!confirm('Cadastrar a planta do empreendimento?\n\n'
+      + (pavsFalta.length ? pavsFalta.length + ' pavimento(s): ' + pavsFalta.map(p=>p.nome).join(', ') + '\n\n' : '')
+      + (aptosFalta.length ? aptosFalta.length + ' apartamento(s): ' + aptosFalta.map(a=>a.nome).join(', ') + '\n\n' : '')
+      + 'Nada do que já está cadastrado é alterado.')) return;
+
+  const b = $('cl-planta'); b.disabled = true; b.textContent = 'Cadastrando...';
+  try {
+    if(pavsFalta.length){
+      const erro = await inserirLocais(pavsFalta.map(p => ({...p, tipo:'pavimento'})));
+      if(erro) throw erro;
+      await carregarCadastros();                  // precisa dos ids para o pai_id
+    }
+    if(aptosFalta.length){
+      const regs = aptosFalta.map(a => {
+        const p = S.loc.find(l => ehPavimento(l)
+          && String(torreDoLocal(l)||'').toUpperCase() === a.torrePav
+          && nivelDoLocal(l) === a.nivel);
+        const {torrePav, ...reg} = a;
+        return {...reg, tipo:'unidade', pai_id: p ? p.id : null};
+      });
+      // em blocos, para não estourar a requisição nem perder tudo num erro
+      for(let i = 0; i < regs.length; i += 20){
+        const erro = await inserirLocais(regs.slice(i, i+20));
+        if(erro) throw erro;
+      }
+    }
+    await carregarCadastros(); tabLoc();
+    toast('Planta cadastrada: ' + pavsFalta.length + ' pavimento(s) e '
+          + aptosFalta.length + ' apartamento(s)');
+  } catch(e){
+    toast('Não deu para cadastrar: ' + (e.message || e), true);
+    await carregarCadastros(); tabLoc();
+  }
+  b.disabled = false; b.textContent = 'Gerar apartamentos';
+};
+
 $('cl-novo').onclick = () => {
   const nome = prompt('Nome do local, pavimento ou apartamento (ex.: 301 B):'); if(!nome) return;
   const reg = {nome:nome.trim(), ordem:50};

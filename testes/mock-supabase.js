@@ -33,7 +33,7 @@ const T = {
     // apartamentos (migracao 008): penduram no pavimento pelo pai_id
     {id:8,  nome:'101 A', torre:'A', pavimento:'1º', nivel:1, ordem:1011, ativo:true, tipo:'unidade', pai_id:2},
     {id:9,  nome:'102 A', torre:'A', pavimento:'1º', nivel:1, ordem:1012, ativo:true, tipo:'unidade', pai_id:2},
-    {id:10, nome:'101 B', torre:'B', pavimento:'1º', nivel:1, ordem:1013, ativo:true, tipo:'unidade', pai_id:5},
+    {id:10, nome:'101 B', torre:null, pavimento:null, nivel:null, ordem:1013, ativo:true, tipo:null, pai_id:null},
     {id:11, nome:'101 C', torre:'C', pavimento:'1º', nivel:1, ordem:1015, ativo:true, tipo:'unidade', pai_id:5}
   ],
   prod_atividades: [
