@@ -199,6 +199,85 @@ function checa(nome, cond, extra){
         at1.status === 'Em andamento' && at1.data_fim_real == null,
         at1.status + ' / fim real ' + String(at1.data_fim_real));
 
+  /* ---------- 4c. LINHA DO TEMPO ---------- */
+  await p.click('#a-visao button[data-visao="linha"]');
+  await p.waitForTimeout(400);
+  // periodo fixo: o teste nao pode depender da data em que o CI roda
+  await p.fill('#l-de', '2026-11-01');
+  await p.dispatchEvent('#l-de', 'change');
+  await p.fill('#l-ate', '2026-12-31');
+  await p.dispatchEvent('#l-ate', 'change');
+  await p.waitForTimeout(500);
+  checa('linha do tempo escondeu os cartoes',
+        (await p.locator('#a-lista').getAttribute('class')).includes('hide'));
+  const nLn = await p.locator('#l-gantt .gan-ln').count();
+  checa('linha do tempo desenhou uma barra por atividade', nLn >= 4, nLn + ' linhas');
+  const ganTxt = (await p.locator('#l-gantt').innerText()).toLowerCase();
+  checa('cada linha mostra inicio, fim e duracao',
+        ganTxt.includes('início') && ganTxt.includes('fim') && ganTxt.includes('duração'));
+  // a barra do realizado tem largura proporcional aos dias lancados
+  const larguras = await p.locator('#l-gantt .gan-real').evaluateAll(
+    es => es.map(e => parseFloat(e.style.width)));
+  checa('barras do realizado tem largura em dias',
+        larguras.length >= 4 && larguras.every(w => w > 0 && w <= 100),
+        larguras.map(w=>w.toFixed(1)+'%').join(', '));
+  const lnAlv = p.locator('#l-gantt .gan-ln').filter({hasText:'Elevação de alvenaria'}).first();
+  checa('atividade sem fim real aparece como "em aberto"',
+        (await lnAlv.innerText()).toLowerCase().includes('em aberto'));
+  checa('atividade sem fim real tem a barra de previsto',
+        await lnAlv.locator('.gan-prev').count() === 1);
+  const lnCha = p.locator('#l-gantt .gan-ln').filter({hasText:'Chapisco'}).first();
+  checa('atividade concluida mostra o fim real',
+        (await lnCha.innerText()).includes('27/11/2026'),
+        (await lnCha.innerText()).replace(/\n/g,' '));
+  checa('KPIs da linha do tempo', (await p.locator('#l-kpis .kpi').count()) === 4,
+        (await p.locator('#l-kpis').innerText()).replace(/\n/g,' '));
+  checa('linha do tempo avisa o fim previsto vencido',
+        (await p.locator('#l-gantt .gan-flag').count()) >= 1,
+        (await p.locator('#l-gantt .gan-flag').allInnerTexts()).join(' | '));
+  await p.screenshot({path: path.join(TELAS,'11-linha-tempo.png'), fullPage:true});
+
+  // abrir a atividade: quem trabalhou, com o primeiro e o ultimo dia de cada um
+  await lnAlv.locator('.gan-rot').click();
+  await p.waitForTimeout(300);
+  const det = lnAlv.locator('.gan-det:not(.hide)');
+  checa('abrir a atividade lista quem trabalhou nela',
+        await det.locator('table tbody tr').count() >= 2,
+        (await det.locator('table tbody tr').count()) + ' colaboradores');
+  const detTxt = (await det.innerText()).toLowerCase();
+  checa('cada colaborador tem 1o e ultimo dia na atividade',
+        detTxt.includes('1º dia') && detTxt.includes('último dia'));
+  checa('o colaborador que seguiu ate o fim aparece com 01/12',
+        (await det.innerText()).includes('01/12/2026'),
+        (await det.innerText()).replace(/\n/g,' ').slice(0,160));
+
+  // fechamento do periodo por colaborador
+  const fech = (await p.locator('#l-colab').innerText());
+  checa('fechamento por colaborador lista a equipe',
+        (await p.locator('#l-colab table tbody tr').count()) >= 3,
+        (await p.locator('#l-colab table tbody tr').count()) + ' linhas');
+  checa('fechamento traz dias, presenca e producao',
+        /presen/i.test(fech) && /%/.test(fech) && /m²|m2/i.test(fech));
+  checa('fechamento mostra o primeiro e o ultimo dia de cada um',
+        fech.includes('24/11/2026') && fech.includes('01/12/2026'));
+  await p.locator('#l-box-colab').scrollIntoViewIfNeeded();
+  await p.screenshot({path: path.join(TELAS,'12-fechamento-colab.png'), fullPage:true});
+
+  // a linha do tempo respeita o filtro de local da aba
+  await p.selectOption('#a-filtro-loc', {label:'Térreo - Torre A'});
+  await p.waitForTimeout(300);
+  checa('linha do tempo respeita o filtro de local',
+        (await p.locator('#l-gantt .gan-ln').count()) === 1,
+        (await p.locator('#l-gantt .gan-ln').count()) + ' linhas');
+  await p.selectOption('#a-filtro-loc', '');
+  await p.waitForTimeout(300);
+  // e volta para os cartoes sem perder nada
+  await p.click('#a-visao button[data-visao="cartoes"]');
+  await p.waitForTimeout(400);
+  checa('voltar para cartoes mostra os cartoes de novo',
+        (await p.locator('#a-lista .act').count()) >= 3 &&
+        (await p.locator('#l-gantt').getAttribute('class')).includes('hide'));
+
   /* ---------- 5. OBRA: esquema vertical ---------- */
   await p.click('nav button[data-view="obra"]');
   await p.waitForTimeout(500);
@@ -402,6 +481,18 @@ function checa(nome, cond, extra){
   await p.click('nav button[data-view="obra"]');
   await p.waitForTimeout(500);
   await p.screenshot({path: path.join(TELAS,'6-obra-desktop.png'), fullPage:true});
+
+  await p.click('nav button[data-view="atividades"]');
+  await p.click('#a-visao button[data-visao="linha"]');
+  await p.waitForTimeout(500);
+  await p.fill('#l-de', '2026-11-01');
+  await p.dispatchEvent('#l-de', 'change');
+  await p.fill('#l-ate', '2026-12-31');
+  await p.dispatchEvent('#l-ate', 'change');
+  await p.waitForTimeout(600);
+  checa('linha do tempo tambem monta na tela larga',
+        (await p.locator('#l-gantt .gan-ln').count()) >= 4);
+  await p.screenshot({path: path.join(TELAS,'13-linha-desktop.png'), fullPage:true});
 
   checa('nenhum erro de javascript', erros.length === 0, erros.slice(0,4).join(' || '));
 

@@ -9,7 +9,8 @@ const S = { papel:'encarregado', nome:'', colab:[], serv:[], loc:[], precos:[], 
             tem006:null,          // banco tem o vinculo automatico (migracao 006)
             lanc:new Map(),       // lancamentos ja buscados, por atividade
             abertos:new Set(),    // andares abertos no esquema vertical
-            obraVisao:'esquema' };// aba Obra: 'esquema' (pilha) ou 'tabela'
+            obraVisao:'esquema',  // aba Obra: 'esquema' (pilha) ou 'tabela'
+            ativVisao:'cartoes' };// aba Atividades: 'cartoes' ou 'linha' (gantt)
 
 /* ---------- utilitarios ---------- */
 const nf = (n,d=2) => (n==null||n===''||isNaN(n)) ? '-' :
@@ -316,6 +317,7 @@ async function iniciarApp(){
   $('f-data').value = h; $('f-data').max = h;
   $('hoje').textContent = dmy(h) + ' (' + dow(h) + ')';
   $('p-mes').value = h.slice(0,7);
+  $('l-de').value = addDias(h, -59); $('l-ate').value = h; $('l-ate').max = h;
   renderColab(); verificarData(); atualizarRateio();
   atualizarBarra(); carregarHoje(); sincronizar();
 }
@@ -391,7 +393,7 @@ document.querySelectorAll('nav button').forEach(b=>{
     const v = b.dataset.view;
     if(v==='semana') carregarSemana();
     if(v==='producao') carregarProducao();
-    if(v==='atividades') carregarAtividades();
+    if(v==='atividades') atualizarAtiv();
     if(v==='obra') carregarObra();
     if(v==='cadastros') renderCadastros();
   };
@@ -1039,9 +1041,15 @@ async function carregarAtividades(){
   ATIV = (data||[]).map(normAtiv);
   renderAtividades();
 }
-$('a-filtro').onchange = renderAtividades;
-$('a-filtro-loc').onchange = renderAtividades;
-$('a-atualizar').onclick = () => { S.lanc.clear(); carregarAtividades(); };
+const refiltrarAtiv = () => S.ativVisao === 'linha' ? renderLinha() : renderAtividades();
+$('a-filtro').onchange = refiltrarAtiv;
+$('a-filtro-loc').onchange = refiltrarAtiv;
+$('a-atualizar').onclick = () => { S.lanc.clear(); atualizarAtiv(); };
+// recarrega a aba inteira respeitando a visao escolhida (cartoes ou linha)
+async function atualizarAtiv(){
+  await carregarAtividades();
+  if(S.ativVisao === 'linha') await carregarLinha();
+}
 
 const ordemSt = {'Em andamento':0, 'Paralisada':1, 'Não iniciada':2, 'Concluída':3};
 const STATUS = ['Não iniciada','Em andamento','Paralisada','Concluída'];
@@ -1196,6 +1204,333 @@ $('a-salvar').onclick = async () => {
                        : await sb.from('prod_atividades').insert(reg);
   if(error) return toast(error.message, true);
   toast('Atividade salva'); $('a-form').classList.add('hide'); carregarAtividades();
+};
+
+/* ---------- LINHA DO TEMPO: inicio e fim de cada atividade ----------
+   Poe lado a lado o que foi planejado (inicio e fim previsto da atividade)
+   e o que a obra apontou (primeiro e ultimo dia lancado), na mesma escala
+   de dias, e fecha a producao de cada colaborador no periodo escolhido.
+   Nada de coluna nova no banco: o inicio e o fim ja vem da view
+   vw_prod_atividades (datas do cadastro + min/max dos lancamentos) e o
+   detalhe por pessoa vem de vw_prod_valores, dia a dia. */
+let LINHA = [];
+const dtn = s => s ? new Date(s+'T12:00:00').getTime() : null;
+const isoDe = ms => { const d = new Date(ms);
+  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+const addDias = (iso,n) => isoDe(dtn(iso) + n*diaMs);
+const diasEntre = (a,b) => Math.round((dtn(b) - dtn(a)) / diaMs);
+// dias uteis (sem domingo) de a ate b, inclusive
+function diasUteis(a,b){
+  if(!a || !b) return 0;
+  let n = 0;
+  for(let i=0; i<=diasEntre(a,b); i++) if(new Date(dtn(a)+i*diaMs).getDay() !== 0) n++;
+  return n;
+}
+/* A janela de uma atividade: o que ela prometeu e o que ela entregou.
+   Enquanto nao esta concluida a barra do realizado chega ate hoje - e
+   assim que se ve, na tela, a atividade que ficou aberta sem apontamento. */
+function janela(a){
+  const ini      = menorD(a.data_inicio, a.primeiro_lancamento);
+  const fimReal  = maiorD(a.data_fim_real, a.ultimo_lancamento);
+  const aberta   = a.status !== 'Concluída';
+  const fim      = maiorD(maiorD(fimReal, a.data_fim_prevista), ini && aberta ? hojeISO() : null);
+  const atrasada = aberta && a.data_fim_prevista && a.data_fim_prevista < hojeISO();
+  return { ini, fimReal, fimPrev: a.data_fim_prevista, fim, aberta, atrasada };
+}
+function periodoLinha(){
+  return { de: $('l-de').value || '2000-01-01', ate: $('l-ate').value || hojeISO() };
+}
+function rotuloPeriodo(){
+  const p = periodoLinha();
+  return (p.de === '2000-01-01' ? 'toda a obra' : dmy(p.de)+' a '+dmy(p.ate));
+}
+
+async function carregarLinha(){
+  if(!ATIV.length) await carregarAtividades();
+  const p = periodoLinha();
+  let r = null;
+  try { r = await sb.from('vw_prod_valores').select('*')
+            .gte('data', p.de).lte('data', p.ate).order('data'); }
+  catch(e){ r = {error:{message:'Sem conexão. A linha do tempo precisa de internet.'}}; }
+  if(r.error){
+    LINHA = [];
+    $('l-gantt').innerHTML = `<div class="empty">${esc(semView(r.error)
+      ? 'Rode a migração 006 para ver a linha do tempo.' : r.error.message)}</div>`;
+    $('l-kpis').innerHTML = ''; $('l-colab').innerHTML = '';
+    return;
+  }
+  LINHA = r.data || [];
+  renderLinha();
+}
+
+function ativDaLinha(){
+  const f = $('a-filtro').value, fl = $('a-filtro-loc').value, p = periodoLinha();
+  return ATIV
+    .filter(a => (!f || a.status === f) && (!fl || locaisDoFiltro(fl).has(Number(a.local_id))))
+    .map(a => Object.assign({}, a, {j: janela(a)}))
+    .filter(a => a.j.ini && a.j.ini <= p.ate && (a.j.fim || a.j.ini) >= p.de)
+    .sort((a,b) => String(a.j.ini).localeCompare(String(b.j.ini))
+      || String(a.titulo||'').localeCompare(String(b.titulo||'')));
+}
+
+/* escala do desenho: do primeiro inicio ao ultimo fim, com uma folga
+   minima de 10 dias para a barra de um dia so nao virar um ponto */
+function eixoDe(lista){
+  let ini = null, fim = null;
+  lista.forEach(a => { ini = menorD(ini, a.j.ini); fim = maiorD(fim, a.j.fim || a.j.ini); });
+  if(!ini) return null;
+  if(!fim || diasEntre(ini, fim) < 10) fim = addDias(ini, 10);
+  return { ini, fim, dias: diasEntre(ini, fim) + 1 };
+}
+function marcasEixo(e){
+  const out = [], semanal = e.dias <= 70;
+  let d = semanal ? addDias(e.ini, (8 - new Date(dtn(e.ini)).getDay()) % 7)   // proxima segunda
+                  : (e.ini.slice(0,7) + '-01');
+  if(!semanal && d < e.ini) d = addDias(e.ini.slice(0,8)+'01', 32).slice(0,7)+'-01';
+  while(d <= e.fim){
+    out.push({ iso:d, rot: semanal ? d.slice(8,10)+'/'+d.slice(5,7)
+      : ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'][Number(d.slice(5,7))-1] });
+    d = semanal ? addDias(d, 7) : (Number(d.slice(5,7)) === 12
+      ? (Number(d.slice(0,4))+1)+'-01-01' : d.slice(0,4)+'-'+String(Number(d.slice(5,7))+1).padStart(2,'0')+'-01');
+  }
+  return out;
+}
+
+function renderLinha(){
+  const lista = ativDaLinha(), e = eixoDe(lista);
+  if(!lista.length || !e){
+    $('l-kpis').innerHTML = '';
+    $('l-gantt').innerHTML = '<div class="empty">Nenhuma atividade neste período e filtro.</div>';
+    $('l-colab').innerHTML = '';
+    return;
+  }
+  const pos  = iso => ((dtn(iso) - dtn(e.ini)) / diaMs) / e.dias * 100;
+  const larg = (a,b) => (diasEntre(a,b) + 1) / e.dias * 100;
+
+  // dias apontados de cada atividade, dentro do periodo
+  const diasPorAtiv = new Map();
+  LINHA.forEach(r => {
+    const k = Number(r.atividade_id);
+    if(!diasPorAtiv.has(k)) diasPorAtiv.set(k, new Set());
+    diasPorAtiv.get(k).add(r.data);
+  });
+
+  const concl = lista.filter(a => a.status === 'Concluída').length;
+  const atras = lista.filter(a => a.j.atrasada).length;
+  const semApont = lista.filter(a => a.j.aberta && !a.ultimo_lancamento).length;
+  $('l-kpis').innerHTML = `
+    <div class="kpi"><span>Atividades na linha</span><b>${lista.length}</b>
+      <small>${esc(rotuloPeriodo())}</small></div>
+    <div class="kpi"><span>Concluídas</span><b>${concl}</b></div>
+    <div class="kpi ${atras?'ac':''}"><span>Fim previsto vencido</span><b>${atras}</b>
+      <small>ainda em aberto</small></div>
+    <div class="kpi"><span>Sem apontamento</span><b>${semApont}</b>
+      <small>abertas e sem lançamento</small></div>`;
+
+  const eixoHtml = `<div class="gan-eixo"><span class="gan-rot"></span>
+    <span class="gan-faixa">${marcasEixo(e).map(m=>
+      `<i style="left:${pos(m.iso).toFixed(3)}%">${esc(m.rot)}</i>`).join('')}
+      ${hojeISO() >= e.ini && hojeISO() <= e.fim
+        ? `<u class="gan-hoje" style="left:${pos(hojeISO()).toFixed(3)}%"></u>` : ''}
+    </span></div>`;
+
+  $('l-gantt').innerHTML = `<div class="card gan">
+    <h3>Início e fim de cada atividade</h3>
+    ${eixoHtml}
+    ${lista.map(a => linhaGantt(a, pos, larg, diasPorAtiv.get(Number(a.id)))).join('')}
+  </div>`;
+  ligarGantt();
+  renderColabLinha();
+}
+
+function linhaGantt(a, pos, larg, diasSet){
+  const j = a.j, un = a.unidade || '';
+  const dur = j.ini ? (diasEntre(j.ini, j.fimReal || hojeISO()) + 1) : null;
+  const riscos = [...(diasSet || [])].sort().map(d =>
+    `<u style="left:${pos(d).toFixed(3)}%" title="${dmy(d)}"></u>`).join('');
+  const prev = (j.ini && j.fimPrev && j.fimPrev >= j.ini)
+    ? `<i class="gan-prev" style="left:${pos(j.ini).toFixed(3)}%;width:${larg(j.ini,j.fimPrev).toFixed(3)}%"
+         title="Previsto: ${dmy(j.ini)} a ${dmy(j.fimPrev)}"></i>` : '';
+  const realIni = a.primeiro_lancamento || j.ini;
+  const realFim = j.fimReal || (j.aberta ? hojeISO() : realIni);
+  const real = `<i class="gan-real ${clsSt(a.status)}${j.aberta && !j.fimReal ? ' aberta':''}"
+      style="left:${pos(realIni).toFixed(3)}%;width:${larg(realIni, realFim).toFixed(3)}%"
+      title="${a.primeiro_lancamento ? 'Lançado de '+dmy(a.primeiro_lancamento)+' a '+dmy(a.ultimo_lancamento) : 'Sem lançamento'}">${riscos}</i>`;
+  return `<div class="gan-ln ${clsSt(a.status)}${j.atrasada?' atrasada':''}" data-gan="${a.id}">
+    <button class="gan-rot" data-gab="${a.id}">
+      <b>${esc(tituloGantt(a))}</b>
+      <small>${esc(a.local || 'Local não informado')}${a.servico_codigo ? ' · '+esc(a.servico_codigo) : ''}</small>
+    </button>
+    <span class="gan-faixa">${prev}${real}</span>
+    <span class="gan-num">
+      <b><em>Início</em>${dmy(j.ini)}</b>
+      <b><em>Último lanç.</em>${dmy(a.ultimo_lancamento)}</b>
+      <b><em>Fim real</em>${a.data_fim_real ? dmy(a.data_fim_real)
+        : '<span class="gan-aberto">em aberto</span>'}</b>
+      <b><em>Duração</em>${dur ? dur+' d' : '-'}</b>
+      <b><em>Dias lançados</em>${a.dias_lancados ?? 0}</b>
+      ${a.qtd_realizada!=null ? `<b><em>Feito</em>${nf(a.qtd_realizada,2)} ${esc(un)}</b>` : ''}
+      ${a.rup!=null ? `<b><em>RUP</em>${nf(a.rup,3)} Hh/${esc(un||'un')}</b>` : ''}
+      ${j.atrasada ? `<span class="gan-flag">fim previsto era ${dmy(j.fimPrev)}</span>` : ''}
+    </span>
+    <div class="gan-det hide" data-gad="${a.id}"></div>
+  </div>`;
+}
+function tituloGantt(a){
+  const l = a.local || '';
+  let t = String(a.titulo || '');
+  if(l && t.endsWith(' - '+l)) t = t.slice(0, -(l.length+3));
+  return t || a.titulo || 'Atividade';
+}
+
+/* Quem trabalhou na atividade, com o primeiro e o ultimo dia de cada um:
+   e esta a tabela de cobranca - mostra quem entrou, quem saiu antes do
+   fim e quanto cada um produziu dentro da atividade. */
+function ligarGantt(){
+  document.querySelectorAll('#l-gantt [data-gab]').forEach(b => b.onclick = () => {
+    const id = Number(b.dataset.gab);
+    const box = document.querySelector(`#l-gantt [data-gad="${id}"]`);
+    if(!box) return;
+    const abrir = box.classList.contains('hide');
+    box.classList.toggle('hide', !abrir);
+    b.closest('.gan-ln').classList.toggle('on', abrir);
+    if(abrir) box.innerHTML = htmlPessoasAtiv(id);
+  });
+}
+function htmlPessoasAtiv(id){
+  const a = ATIV.find(x => x.id === id) || {};
+  const rows = LINHA.filter(r => Number(r.atividade_id) === id);
+  if(!rows.length) return '<div class="empty">Nenhum lançamento desta atividade no período.</div>';
+  const m = new Map();
+  rows.forEach(r => {
+    const k = r.colaborador_id;
+    if(!m.has(k)) m.set(k, {nome:r.colaborador, mat:r.matricula, fun:r.funcao||r.categoria,
+      dias:new Set(), q:0, hh:0, val:0, ini:null, fim:null});
+    const o = m.get(k);
+    o.dias.add(r.data); o.q += Number(r.quantidade||0); o.hh += Number(r.horas||0);
+    o.val += Number(r.valor||0);
+    o.ini = menorD(o.ini, r.data); o.fim = maiorD(o.fim, r.data);
+  });
+  const tv = eng(), un = a.unidade || '';
+  const linhas = [...m.values()].sort((x,y) => y.q - x.q || x.nome.localeCompare(y.nome));
+  return `<div class="tw"><table><thead><tr>
+    <th>Colaborador</th><th>Função</th><th>1º dia</th><th>Último dia</th>
+    <th class="n">Dias</th><th class="n">HH</th><th class="n">Qtd (${esc(un)})</th>
+    <th class="n">un/HH</th>${tv?'<th class="n">Valor</th>':''}</tr></thead><tbody>
+    ${linhas.map(o=>`<tr>
+      <td>${esc(primeiroNome(o.nome))}</td><td>${esc(o.fun||'')}</td>
+      <td>${dmy(o.ini)}</td><td>${dmy(o.fim)}</td>
+      <td class="n">${o.dias.size}</td><td class="n">${nf(o.hh,1)}</td>
+      <td class="n">${nf(o.q,2)}</td><td class="n">${nf(o.hh?o.q/o.hh:null,3)}</td>
+      ${tv?`<td class="n val">${money(o.val)}</td>`:''}</tr>`).join('')}
+    </tbody></table></div>`;
+}
+
+/* Fechamento do periodo por colaborador: do primeiro ao ultimo dia em que
+   a pessoa aparece nos lancamentos, quantos dias ela apareceu de fato e o
+   que produziu em cada servico. */
+function renderColabLinha(){
+  if(!LINHA.length) return $('l-colab').innerHTML =
+    '<div class="empty">Sem lançamentos no período.</div>';
+  const m = new Map();
+  LINHA.forEach(r => {
+    const k = r.colaborador_id;
+    if(!m.has(k)) m.set(k, {nome:r.colaborador, mat:r.matricula, fun:r.funcao||r.categoria,
+      dias:new Set(), ativ:new Set(), hh:0, val:0, ini:null, fim:null, serv:new Map()});
+    const o = m.get(k);
+    o.dias.add(r.data); o.hh += Number(r.horas||0); o.val += Number(r.valor||0);
+    if(r.atividade_id!=null) o.ativ.add(Number(r.atividade_id));
+    o.ini = menorD(o.ini, r.data); o.fim = maiorD(o.fim, r.data);
+    if(!o.serv.has(r.servico_codigo)) o.serv.set(r.servico_codigo, {q:0, un:r.unidade});
+    o.serv.get(r.servico_codigo).q += Number(r.quantidade||0);
+  });
+  const tv = eng();
+  const linhas = [...m.values()].sort((a,b)=> b.dias.size - a.dias.size || a.nome.localeCompare(b.nome));
+  $('l-colab').innerHTML = `<div class="tw"><table><thead><tr>
+    <th>Matrícula</th><th>Colaborador</th><th>Função</th><th>1º dia</th><th>Último dia</th>
+    <th class="n">Dias</th><th class="n">Presença</th><th class="n">Atividades</th>
+    <th class="n">HH</th><th>Produção</th>${tv?'<th class="n">Valor</th>':''}
+    </tr></thead><tbody>
+    ${linhas.map(o=>{
+      const uteis = diasUteis(o.ini, o.fim);
+      const pres = uteis ? o.dias.size/uteis : null;
+      return `<tr>
+        <td>${esc(o.mat)}</td><td>${esc(o.nome)}</td><td>${esc(o.fun||'')}</td>
+        <td>${dmy(o.ini)}</td><td>${dmy(o.fim)}</td>
+        <td class="n">${o.dias.size}</td>
+        <td class="n${pres!=null && pres < .8 ? ' falta' : ''}">${pres!=null?nf(pres*100,0)+'%':'-'}</td>
+        <td class="n">${o.ativ.size}</td><td class="n">${nf(o.hh,1)}</td>
+        <td>${[...o.serv].map(([c,v])=>esc(c)+': '+nf(v.q,2)+' '+esc(v.un||'')).join(' | ')}</td>
+        ${tv?`<td class="n val">${money(o.val)}</td>`:''}</tr>`;
+    }).join('')}
+    </tbody>${tv?`<tfoot><tr><td colspan="10">TOTAL</td>
+      <td class="n">${money(linhas.reduce((a,b)=>a+b.val,0))}</td></tr></tfoot>`:''}
+    </table></div>`;
+}
+
+/* ---------- controles da linha do tempo ---------- */
+function mostrarVisaoAtiv(){
+  const linha = S.ativVisao === 'linha';
+  $('a-lista').classList.toggle('hide', linha);
+  ['l-filtro','l-kpis','l-gantt','l-box-colab'].forEach(id => $(id).classList.toggle('hide', !linha));
+  const sub = document.querySelector('#view-atividades .view-head p');
+  if(sub) sub.textContent = linha ? 'Início, fim e fechamento por colaborador' : 'Cadastro e acompanhamento';
+  if(linha) carregarLinha(); else renderAtividades();
+}
+document.querySelectorAll('#a-visao button').forEach(b=>{
+  b.onclick = () => {
+    document.querySelectorAll('#a-visao button').forEach(x=>x.classList.remove('on'));
+    b.classList.add('on');
+    S.ativVisao = b.dataset.visao;
+    mostrarVisaoAtiv();
+  };
+});
+$('l-de').onchange = carregarLinha;
+$('l-ate').onchange = carregarLinha;
+$('l-mes').onclick = () => { $('l-de').value = hojeISO().slice(0,7)+'-01';
+  $('l-ate').value = hojeISO(); carregarLinha(); };
+$('l-60').onclick = () => { $('l-de').value = addDias(hojeISO(), -59);
+  $('l-ate').value = hojeISO(); carregarLinha(); };
+$('l-tudo').onclick = () => { $('l-de').value = ''; $('l-ate').value = hojeISO(); carregarLinha(); };
+$('l-imprimir').onclick = () => window.print();
+function baixarCsv(nome, cab, linhas){
+  const csv = '\ufeff' + [cab, ...linhas]
+    .map(l => l.map(c => `"${String(c??'').replace(/"/g,'""')}"`).join(';')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}));
+  a.download = nome; a.click();
+  toast('CSV gerado');
+}
+const vg = n => n==null||n===''||isNaN(n) ? '' : String(n).replace('.',',');
+$('l-csv').onclick = () => {
+  const lista = ativDaLinha();
+  if(!lista.length) return toast('Nada para exportar', true);
+  baixarCsv('atividades_villa_ninita.csv',
+    ['Atividade','Local','Torre','Serviço','Status','Início','Fim previsto','Fim real',
+     '1º lançamento','Último lançamento','Duração (dias)','Dias lançados','Realizado','Unidade',
+     'HH','RUP','Avanço (%)','Atrasada'],
+    lista.map(a=>{
+      const j = a.j;
+      const dur = j.ini ? diasEntre(j.ini, j.fimReal || hojeISO())+1 : '';
+      return [a.titulo, a.local||'', torreDoLocal({nome:a.local, torre:a.torre})||'', a.servico||'',
+        a.status, a.data_inicio||'', a.data_fim_prevista||'', a.data_fim_real||'',
+        a.primeiro_lancamento||'', a.ultimo_lancamento||'', dur, a.dias_lancados??0,
+        vg(a.qtd_realizada), a.unidade||'', vg(a.hh_realizado), vg(a.rup),
+        a.avanco!=null?vg(Math.round(a.avanco*1000)/10):'', j.atrasada?'sim':'não'];
+    }));
+};
+$('l-csv-colab').onclick = () => {
+  if(!LINHA.length) return toast('Nada para exportar', true);
+  const tv = eng();
+  baixarCsv('fechamento_colaboradores_villa_ninita.csv',
+    ['Data','Dia','Matrícula','Colaborador','Função','Atividade','Serviço','Local',
+     'Quantidade','Unidade','Horas'].concat(tv?['Valor']:[]),
+    LINHA.map(r=>{
+      const a = ATIV.find(x=>Number(x.id)===Number(r.atividade_id));
+      return [r.data, dow(r.data), r.matricula, r.colaborador, r.funcao||r.categoria,
+        a?a.titulo:'', r.servico_codigo, r.local||'', vg(r.quantidade), r.unidade, vg(r.horas)]
+        .concat(tv?[vg(r.valor)]:[]);
+    }));
 };
 
 /* ---------- OBRA: esquema vertical dos locais ---------- */
