@@ -85,7 +85,13 @@ function checa(nome, cond, extra){
 
   /* ---------- 1. lancamento em atividade que ja existe ---------- */
   await p.selectOption('#f-servico', {label:'ALV-02 - Elevação de alvenaria'});
-  await p.selectOption('#f-local', {label:'1º pavimento - Torre A'});
+  checa('lista de locais agrupa por torre',
+        (await p.locator('#f-local optgroup').count()) >= 2,
+        (await p.locator('#f-local optgroup').evaluateAll(g=>g.map(x=>x.label))).join(' | '));
+  checa('lista de locais traz os apartamentos',
+        (await p.locator('#f-local option').evaluateAll(o=>o.map(x=>x.textContent.trim())))
+          .some(t=>t==='102 A'));
+  await p.selectOption('#f-local', {label:'1º pavimento - Torre A · pavimento inteiro'});
   await p.fill('#f-data', '2026-12-01');
   await p.dispatchEvent('#f-data', 'change');
   await p.fill('#f-total', '20');
@@ -97,7 +103,8 @@ function checa(nome, cond, extra){
   await p.waitForTimeout(400);
 
   let db = await p.evaluate(() => window.__VN_DB);
-  const novo = db.prod_apontamentos.find(a => a.data === '2026-12-01');
+  const novo = db.prod_apontamentos.find(a => a.data === '2026-12-01'
+    && Number(a.local_id) === 2);
   checa('lancamento gravado', !!novo);
   checa('lancamento entrou na atividade que ja existia', novo && novo.atividade_id === 1,
         'atividade_id = ' + (novo && novo.atividade_id));
@@ -149,7 +156,8 @@ function checa(nome, cond, extra){
         ativTxt.includes('1º lançamento') && ativTxt.includes('último lançamento'));
   checa('Atividades mostra realizado e avanco', ativTxt.includes('realizado') && /%/.test(ativTxt));
   checa('atividade automatica vem marcada', ativTxt.includes('automática'));
-  const cardAlv = p.locator('#a-lista .act').filter({hasText:'Elevação de alvenaria'}).first();
+  const cardAlv = p.locator('#a-lista .act')
+    .filter({hasText:'Elevação de alvenaria - 1º pavimento'}).first();
   await cardAlv.locator('[data-vl]').click();
   await p.waitForTimeout(350);
   checa('atividade abre os lancamentos dela',
@@ -164,15 +172,89 @@ function checa(nome, cond, extra){
         (await p.locator('#a-lista .act').count()) + ' cartoes');
   await p.selectOption('#a-filtro-loc', '');
 
+  /* ---------- 4b. status direto no cartao ---------- */
+  const alv = p.locator('#a-lista .act')
+    .filter({hasText:'Elevação de alvenaria - 1º pavimento'}).first();
+  checa('cartão da atividade tem seletor de status',
+        await alv.locator('.st-sel').count() === 1);
+  checa('seletor mostra o status atual',
+        await alv.locator('.st-sel').inputValue() === 'Em andamento',
+        await alv.locator('.st-sel').inputValue());
+  await alv.locator('.st-sel').selectOption('Concluída');
+  await p.waitForTimeout(700);
+  let at1 = await p.evaluate(() => window.__VN_DB.prod_atividades.find(a=>a.id===1));
+  checa('marcar Concluída grava o status', at1.status === 'Concluída', at1.status);
+  // fim real = ultimo dia lancado (01/12), nao a data de hoje
+  checa('Concluída usa o último lançamento como fim real',
+        at1.data_fim_real === '2026-12-01', String(at1.data_fim_real));
+  const alv2 = p.locator('#a-lista .act')
+    .filter({hasText:'Elevação de alvenaria - 1º pavimento'}).first();
+  checa('cartão recarrega com o status novo',
+        (await alv2.locator('.st').innerText()).trim().toLowerCase() === 'concluída',
+        await alv2.locator('.st').innerText());
+  await alv2.locator('.st-sel').selectOption('Em andamento');
+  await p.waitForTimeout(700);
+  at1 = await p.evaluate(() => window.__VN_DB.prod_atividades.find(a=>a.id===1));
+  checa('reabrir volta para Em andamento e tira o fim real',
+        at1.status === 'Em andamento' && at1.data_fim_real == null,
+        at1.status + ' / fim real ' + String(at1.data_fim_real));
+
   /* ---------- 5. OBRA: esquema vertical ---------- */
   await p.click('nav button[data-view="obra"]');
   await p.waitForTimeout(500);
   checa('esquema montou as torres', (await p.locator('.torre').count()) >= 2,
         (await p.locator('.torre h3').allInnerTexts()).join(' | ').replace(/\n/g,' '));
-  const niveis = await p.locator('.torre').first().locator('.andar .nv').allInnerTexts();
-  checa('andares de cima para baixo', JSON.stringify(niveis) === JSON.stringify(['2º','1º','T']),
+  const niveis = await p.locator('.torre').first().locator('.andar > .andar-ln .nv').allInnerTexts();
+  checa('andares de cima para baixo', JSON.stringify(niveis) === JSON.stringify(['3º','2º','1º','T']),
         JSON.stringify(niveis));
-  checa('KPIs do esquema', (await p.locator('#o-kpis .kpi').count()) === 4);
+  // o 3o pavimento tem a torre so no nome, sem a coluna preenchida
+  const torreA = await p.locator('.torre').first().innerText();
+  checa('local com a torre so no nome entra na torre certa',
+        torreA.includes('3º pavimento') && !(await p.locator('.torre').last().innerText()).includes('3º pavimento'));
+  // andar com atividade em andamento e sem quantidade prevista nao pode mostrar 0%
+  const semPrev = p.locator('.andar').filter({hasText:'3º pavimento'}).first();
+  checa('andar sem previsto mostra "-" em vez de 0%',
+        (await semPrev.locator('.pct').innerText()).trim() === '-',
+        await semPrev.locator('.pct').innerText());
+  checa('andar sem previsto avisa o motivo',
+        (await semPrev.innerText()).toLowerCase().includes('sem previsto'));
+  checa('KPIs do esquema', (await p.locator('#o-kpis .kpi').count()) === 5,
+        (await p.locator('#o-kpis').innerText()).replace(/\n/g,' '));
+
+  /* ---------- 5b. UNIDADES (apartamentos) ---------- */
+  const pav1 = p.locator('.andar').filter({hasText:'1º pavimento'}).first();
+  // 1º pavimento da Torre A: 300 m2 previstos no macro (74 feitos, com o
+  // lancamento do teste 1) e 100 m2 no apartamento 102 A (40 feitos).
+  // Somado da 114/400 = 28%. A media das duas atividades daria 32%:
+  // e exatamente o que nao queremos, porque o apto pesaria igual ao andar.
+  checa('avanço do pavimento soma o macro e as unidades',
+        (await pav1.locator('.andar-ln .pct').first().innerText()).trim() === '28%',
+        await pav1.locator('.andar-ln .pct').first().innerText());
+  await pav1.locator('.andar-ln').click();
+  await p.waitForTimeout(300);
+  checa('pavimento aberto lista as suas unidades',
+        (await pav1.locator('.uni').count()) === 2,
+        (await pav1.locator('.uni .nv').allInnerTexts()).join(', '));
+  checa('pavimento aberto separa macro e unidades',
+        (await pav1.innerText()).toLowerCase().includes('apontado no pavimento inteiro') &&
+        (await pav1.innerText()).toLowerCase().includes('por unidade'));
+  checa('resumo por serviço soma os dois apontamentos',
+        (await pav1.innerText()).includes('400,00') && (await pav1.innerText()).includes('114,00'),
+        (await pav1.innerText()).replace(/\n/g,' ').slice(0,200));
+  const ap102 = pav1.locator('.uni').filter({hasText:'102 A'}).first();
+  checa('unidade com apontamento mostra o seu avanço',
+        (await ap102.locator('.uni-ln .pct').innerText()).trim() === '40%',
+        await ap102.locator('.uni-ln .pct').innerText());
+  await ap102.locator('.uni-ln').click();
+  await p.waitForTimeout(300);
+  const det102 = (await ap102.innerText()).toLowerCase();
+  checa('unidade aberta mostra início e fim das suas atividades',
+        det102.includes('início') && det102.includes('fim previsto') && det102.includes('último lanç.'));
+  const ap101 = pav1.locator('.uni').filter({hasText:'101 A'}).first();
+  checa('unidade sem apontamento mostra "-" e não 0%',
+        (await ap101.locator('.uni-ln .pct').innerText()).trim() === '-',
+        await ap101.locator('.uni-ln .pct').innerText());
+  await p.screenshot({path: path.join(TELAS,'8-obra-unidades.png'), fullPage:true});
   await p.locator('.torre').first().locator('.andar-ln').nth(1).click();
   await p.waitForTimeout(250);
   checa('andar abre o andamento das atividades', (await p.locator('.andar.on .mini').count()) >= 1);
@@ -183,7 +265,28 @@ function checa(nome, cond, extra){
   await p.waitForTimeout(400);
   checa('lancamentos abrem dentro do andar',
         (await p.locator('.andar.on .mini .lanc:not(.hide) table').count()) > 0);
+  checa('andar aberto traz a tabela de início e fim das atividades',
+        (await p.locator('.andar.on .lanc table th').allInnerTexts())
+          .join('|').toLowerCase().includes('fim previsto'));
   await p.screenshot({path: path.join(TELAS,'4-obra.png'), fullPage:true});
+
+  // visao de tabela por local
+  await p.click('#o-visao button[data-visao="tabela"]');
+  await p.waitForTimeout(400);
+  const tab = (await p.locator('#o-predio').innerText()).toLowerCase();
+  checa('tabela por local lista início e fim',
+        tab.includes('início') && tab.includes('fim previsto') && tab.includes('último lanç'));
+  checa('tabela agrupa por local', (await p.locator('#o-predio tr.grupo').count()) >= 2,
+        (await p.locator('#o-predio tr.grupo').count()) + ' grupos');
+  checa('tabela diz onde foi o apontamento',
+        tab.includes('onde') && tab.includes('pavimento inteiro') && tab.includes('102 a'));
+  await p.screenshot({path: path.join(TELAS,'7-obra-tabela.png'), fullPage:true});
+  await p.click('#o-visao button[data-visao="esquema"]');
+  await p.waitForTimeout(300);
+  await p.click('#o-fechar-tudo');
+  await p.waitForTimeout(250);
+  await p.locator('.andar').filter({hasText:'1º pavimento'}).first().locator('.andar-ln').click();
+  await p.waitForTimeout(250);
 
   await p.locator('.andar.on .mini [data-lc]').first().click();
   await p.waitForTimeout(300);
@@ -204,6 +307,94 @@ function checa(nome, cond, extra){
   await p.waitForTimeout(250);
   checa('Cadastros > Locais tem a coluna Nivel',
         (await p.locator('#cl-tab thead').innerText()).toLowerCase().includes('nível'));
+
+  /* ---------- 7. planta: gerar os 46 apartamentos ---------- */
+  const antes = await p.evaluate(() => window.__VN_DB.prod_locais.length);
+  p.once('dialog', d => d.accept());
+  await p.click('#cl-planta');
+  await p.waitForTimeout(900);
+  const locais = await p.evaluate(() => window.__VN_DB.prod_locais);
+  const aptos = locais.filter(l => /^\d{3} [A-C]$/.test(String(l.nome||'').trim()));
+  checa('Gerar apartamentos cadastra os 46', aptos.length === 46,
+        aptos.length + ' apartamentos (antes havia ' + antes + ' locais)');
+  checa('gera 701 B e 701 C uma vez cada, e 702 A',
+        aptos.filter(a=>a.nome==='701 B').length === 1 &&
+        !aptos.some(a=>a.nome==='702 B') && aptos.some(a=>a.nome==='702 A'));
+  checa('não duplica o que já existia',
+        locais.filter(l => l.nome === '101 A').length === 1);
+  // 101 B foi semeado sem pai_id de proposito: ele se liga pelo nome
+  checa('cada apartamento criado aponta para o seu pavimento',
+        aptos.filter(a => a.pai_id == null).map(a=>a.nome).join(', ') === '101 B',
+        aptos.filter(a=>a.pai_id==null).map(a=>a.nome).join(', ') || 'todos ligados');
+  // roda de novo: nao pode criar nada
+  p.once('dialog', d => d.accept());
+  await p.click('#cl-planta');
+  await p.waitForTimeout(700);
+  const depois = await p.evaluate(() => window.__VN_DB.prod_locais.length);
+  checa('rodar de novo não duplica', depois === locais.length,
+        depois + ' vs ' + locais.length);
+  await p.click('nav button[data-view="obra"]');
+  await p.waitForTimeout(600);
+  await p.click('#o-fechar-tudo');
+  await p.waitForTimeout(200);
+  const bc = p.locator('.torre').filter({hasText:'TORRE BC'}).first();
+  checa('esquema montou as 8 lajes da Torre BC',
+        (await bc.locator('.andar > .andar-ln').count()) === 8,
+        (await bc.locator('.andar > .andar-ln .nv').allInnerTexts()).join(', '));
+  await bc.locator('.andar').filter({hasText:'1º pavimento'}).first().locator('.andar-ln').click();
+  await p.waitForTimeout(300);
+  const pavBC = bc.locator('.andar').filter({hasText:'1º pavimento'}).first();
+  checa('1º pavimento da Torre BC junta os aptos das duas torres',
+        (await pavBC.locator('.uni .nv').allInnerTexts()).map(x=>x.trim()).join(', ')
+          === '101 B, 102 B, 101 C, 102 C',
+        (await pavBC.locator('.uni .nv').allInnerTexts()).join(', '));
+  await p.screenshot({path: path.join(TELAS,'9-planta.png'), fullPage:true});
+
+  /* ---------- 8. lancar em um apartamento, nao no andar ---------- */
+  await p.click('nav button[data-view="lancar"]');
+  await p.waitForTimeout(400);
+  await p.selectOption('#f-servico', {label:'ALV-02 - Elevação de alvenaria'});
+  // a lista de locais e remontada depois do cadastro da planta: espera ela chegar,
+  // em vez de confiar num waitForTimeout (em maquina lenta nao dava tempo)
+  await p.waitForFunction(() => {
+    const s = document.getElementById('f-local');
+    return !!s && [...s.options].some(o =>
+      o.textContent.replace(/\u00a0/g, ' ').trim() === '201 B');
+  }, null, {timeout: 20000});
+  await p.selectOption('#f-local', {label:'201 B'});
+  await p.fill('#f-data', '2026-12-03');
+  await p.dispatchEvent('#f-data', 'change');
+  await p.fill('#f-total', '15');
+  await p.locator('#lista-colab .pk input[type=checkbox]').nth(0).check();
+  await p.waitForTimeout(200);
+  await p.click('#b-salvar');
+  await p.waitForTimeout(900);
+  const db2 = await p.evaluate(() => window.__VN_DB);
+  const ap201 = db2.prod_locais.find(l => l.nome === '201 B');
+  const lanc = db2.prod_apontamentos.find(a => Number(a.local_id) === Number(ap201.id));
+  checa('lançamento gravado no apartamento, não no andar', !!lanc,
+        lanc ? 'local_id ' + lanc.local_id : 'nao gravou');
+  const at201 = lanc && db2.prod_atividades.find(a => a.id === lanc.atividade_id);
+  checa('o apartamento ganhou a sua própria atividade',
+        !!at201 && Number(at201.local_id) === Number(ap201.id) && /201 B/.test(at201.titulo),
+        at201 ? at201.titulo : 'sem atividade');
+  // e o 2º pavimento da Torre BC tem de mostrar esse lancamento, pelo apartamento
+  await p.click('nav button[data-view="obra"]');
+  await p.waitForTimeout(700);
+  await p.click('#o-fechar-tudo');
+  await p.waitForTimeout(200);
+  const bc2 = p.locator('.torre').filter({hasText:'TORRE BC'}).first()
+    .locator('.andar').filter({hasText:'2º pavimento'}).first();
+  checa('o andar enxerga o lançamento feito no apartamento',
+        (await bc2.locator('.andar-ln').innerText()).toLowerCase().includes('1/4 unidades'),
+        (await bc2.locator('.andar-ln').innerText()).replace(/\n/g,' '));
+  await bc2.locator('.andar-ln').click();
+  await p.waitForTimeout(300);
+  const u201 = bc2.locator('.uni').filter({hasText:'201 B'}).first();
+  checa('o apartamento aparece com a sua atividade',
+        (await u201.locator('.uni-ln').innerText()).toLowerCase().includes('1 atividade'),
+        (await u201.locator('.uni-ln').innerText()).replace(/\n/g,' '));
+  await p.screenshot({path: path.join(TELAS,'10-lanc-apto.png'), fullPage:true});
   await p.screenshot({path: path.join(TELAS,'5-cadastro-locais.png'), fullPage:true});
 
   /* ---------- 7. tela larga ---------- */

@@ -159,6 +159,8 @@ td input,td select{padding:6px 8px;border:1px solid var(--line-2);border-radius:
   min-height:36px;max-width:170px}
 td input[type=number]{max-width:104px}
 .val{color:var(--accent);font-weight:650}
+tr.grupo td{background:var(--brand-soft);color:var(--brand-2);font-weight:700;
+  position:sticky;left:0}
 .meta-ok{color:var(--ok);font-weight:650}
 .meta-no{color:var(--warn);font-weight:650}
 
@@ -180,7 +182,7 @@ td input[type=number]{max-width:104px}
 .act.s-and .st{background:var(--accent-soft);color:#8A5612}
 .act.s-con .st{background:var(--ok-soft);color:var(--ok)}
 .act.s-par .st{background:var(--warn-soft);color:var(--warn)}
-.act .acts-b{margin-top:10px;display:flex;gap:7px}
+.act .acts-b{margin-top:10px;display:flex;gap:7px;flex-wrap:wrap}
 
 /* ---------- semana ---------- */
 .card.dia>h3{display:flex;align-items:center;gap:8px;text-transform:capitalize;
@@ -317,3 +319,41 @@ nav button.on svg{stroke-width:2.2}
   .tw{overflow:visible;border:0}
   th,td{white-space:normal}
 }
+
+/* --- unidades (apartamentos) dentro do pavimento aberto --- */
+.sec-t{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);
+  margin:15px 0 2px;display:flex;align-items:center;gap:8px}
+.sec-t small{margin-left:auto;font-weight:600;text-transform:none;letter-spacing:0}
+.uni{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-sm);
+  margin-top:8px;overflow:hidden}
+.uni-ln{display:flex;align-items:center;gap:9px;padding:8px 10px;width:100%;background:var(--surface);
+  border:0;text-align:left;border-left:4px solid var(--line-2);min-height:44px}
+.uni-ln:active{background:var(--surface-2)}
+.uni.st-and>.uni-ln{border-left-color:var(--accent)}
+.uni.st-par>.uni-ln{border-left-color:var(--warn)}
+.uni.st-con>.uni-ln{border-left-color:var(--ok)}
+.uni .nv{flex:none;min-width:64px;height:30px;padding:0 9px;border-radius:7px;
+  background:var(--brand-soft);color:var(--brand-2);display:grid;place-items:center;
+  font-weight:800;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.uni.st-vazio .nv{background:var(--surface-2);color:var(--muted)}
+.uni .nm{flex:1;min-width:0}
+.uni .nm small{color:var(--muted);font-size:11.5px}
+.uni .pbw{flex:none;width:28%;max-width:140px;display:flex;align-items:center;gap:7px;margin-top:0}
+.uni .pct{font-size:11.5px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--ink-2);
+  min-width:32px;text-align:right}
+.uni .chev{flex:none;color:var(--muted);font-size:11px;transition:transform .2s}
+.uni.on .chev{transform:rotate(180deg)}
+.uni-det{display:none;padding:2px 10px 11px;background:var(--surface-2);
+  border-top:1px dashed var(--line)}
+.uni.on .uni-det{display:block}
+@media(max-width:560px){.uni .pbw{width:24%;max-width:none}.uni .nv{min-width:60px;font-size:11.5px}}
+@media print{.uni-det{display:block}.uni .chev{display:none}}
+
+/* --- seletor de status no proprio cartao da atividade --- */
+.st-sel{min-height:38px;padding:7px 28px 7px 11px;font-size:13px;font-weight:650;
+  border-radius:var(--r-sm);border:1.5px solid var(--brand);color:var(--brand);
+  background:var(--surface) no-repeat right 9px center/9px 6px;
+  background-image:url("data:image/svg+xml;charset=utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 6'%3E%3Cpath d='M0 0h9L4.5 6z' fill='%230E4C45'/%3E%3C/svg%3E");
+  -webkit-appearance:none;appearance:none;width:auto;max-width:150px}
+.st-sel:disabled{opacity:.55}
+@media print{.st-sel{display:none}}

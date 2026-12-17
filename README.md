@@ -7,8 +7,9 @@ Obra Villa Ninita (Poço da Panela, Recife/PE — Rio Ave).
 ## Como usar
 
 1. **Banco:** Supabase > SQL Editor > rode, nesta ordem,
-   `migracoes/004_producao_valores.sql`, `migracoes/005_programacao_rup.sql` e
-   `migracoes/006_atividades_automaticas.sql`.
+   `migracoes/004_producao_valores.sql`, `migracoes/005_programacao_rup.sql`,
+   `migracoes/006_atividades_automaticas.sql` e `migracoes/007_locais_torre_nivel.sql`.
+   A `008_unidades.sql` é opcional — veja *Pavimento e apartamento*.
    Pode rodar de novo quando quiser: não duplicam dados. Sem a 006 o app continua
    funcionando, mas avisa na tela que o vínculo automático está desligado.
 2. **Seu login:** crie o usuário em Authentication > Users e rode, trocando o e-mail:
@@ -48,6 +49,30 @@ Ao salvar um lançamento, o banco faz três coisas sem ninguém pedir:
 
 Quem lança offline não perde nada: o vínculo é feito no banco, quando a fila sobe.
 
+## Status da atividade
+
+Cada atividade tem um status: **Não iniciada**, **Em andamento**, **Paralisada** e
+**Concluída**. Ele fica num seletor no próprio cartão da atividade, nas abas
+**Atividades** e **Obra** — não precisa abrir o formulário de edição.
+
+Ao marcar **Concluída**, o app grava o **fim real** como o último dia lançado (é o fim de
+verdade em obra); só usa a data de hoje se a atividade não tiver lançamento nenhum.
+Reabrindo para **Em andamento**, o fim real sai, porque a atividade não terminou mais.
+Marcar **Em andamento** numa atividade sem início preenche o início com o primeiro
+lançamento, ou com hoje.
+
+O status muda sozinho em dois momentos: a atividade nasce **Em andamento** quando o
+primeiro lançamento a abre, e uma **Não iniciada** passa a **Em andamento** no primeiro
+lançamento. Nunca sai sozinha de **Concluída** — reabrir é decisão sua.
+
+Depois de concluir uma atividade cadastrada à mão, um lançamento novo naquele serviço e
+local **não a reabre**: o banco abre uma atividade automática ao lado. É de propósito,
+para o fechamento não ser desfeito por um apontamento atrasado.
+
+Só a engenharia grava atividade (política `ativ_escrita`), então o seletor só aparece
+para ela. Para o encarregado também poder mudar o status, troque a política no SQL
+Editor — mas aí ele passa a poder editar e excluir atividade também.
+
 ## Esquema vertical da obra
 
 A aba **Obra** monta cada torre como uma pilha de andares, de cima para baixo. Cada faixa
@@ -56,9 +81,80 @@ mostra o andar, quantas atividades existem ali, a barra de avanço e a cor do st
 Tocando na faixa, abrem-se as atividades daquele andar com início, último lançamento,
 fim previsto, fim real, realizado, avanço, RUP, os lançamentos e um atalho para lançar ali.
 
+A aba tem duas visões: **Esquema por torre** (a pilha, para olhar rápido) e
+**Tabela por local** (início, 1º e último lançamento, fim previsto, realizado e avanço
+de todas as atividades, agrupadas por andar — é a visão que imprime bem para reunião).
+
+### Pavimento e apartamento
+
+O local tem três tipos (coluna `tipo` em `prod_locais`):
+
+| tipo | exemplo | para que serve |
+|---|---|---|
+| `pavimento` | `2º pavimento - Torre BC` | apontamento macro, do andar inteiro |
+| `unidade` | `201 B`, `202 C` | apontamento de um apartamento; aponta para o seu pavimento em `pai_id` |
+| `area` | Periferia, Guarita, Canteiro | fica fora da pilha de andares |
+
+Os dois jeitos convivem: o mesmo serviço pode ser lançado no pavimento inteiro num dia
+e apartamento por apartamento no outro. **O pavimento soma os dois.** Na lista de
+locais do lançamento as unidades aparecem indentadas sob o seu pavimento, agrupadas
+por torre, então escolher `201 B` ou `2º pavimento inteiro` é o mesmo gesto.
+
+Torre B e Torre C dividem o mesmo pavimento (`... - Torre BC`), que é como a obra está
+cadastrada; cada unidade guarda a sua torre real (A, B ou C) na coluna `torre`.
+
+No esquema, o andar aberto mostra três blocos: o **resumo por serviço** (o andar somado),
+o que foi **apontado no pavimento inteiro** e a lista **por unidade**, cada apartamento
+abrindo com início e fim das suas atividades. Na tabela, a coluna **Onde** diz se aquela
+linha veio do pavimento inteiro ou de um apartamento.
+
+**Não precisa de SQL.** O vínculo sai do próprio nome: `201 B` é o apto 01 do 2º
+pavimento da Torre B, `001 A` é o 01 do térreo da Torre A. Cadastrar um apartamento é um
+INSERT comum, nas colunas que já existem.
+
+Em **Cadastros > Locais** o botão **Gerar apartamentos** cria a planta inteira de uma vez:
+os 16 pavimentos (térreo ao 7º, Torre A e Torre BC) e os 46 apartamentos — Torre A com 2
+por andar do térreo ao 7º; Torres B e C com 2 por andar até o 6º e 1 no 7º. Ele mostra
+antes o que vai criar, pula o que já existe e pode ser clicado de novo sem duplicar nada.
+Unidade a mais ou a menos depois disso: na mesma tela.
+
+A migração `008_unidades.sql` faz o mesmo pelo SQL Editor e ainda grava o vínculo nas
+colunas `tipo` e `pai_id`, o que torna o "Pertence a" editável em Cadastros. É opcional:
+sem ela o app funciona igual, lendo o nome.
+
+### Como o avanço do andar é calculado
+
+O lançamento **acumula por local e serviço**: cada apontamento soma no total daquela
+atividade, que é a dupla serviço + local. O avanço de uma atividade é
+`realizado ÷ quantidade prevista`.
+
+Antes de medir o andar, o app **soma por serviço** tudo que pertence àquele pavimento —
+o apontado nele mesmo mais o apontado nas suas unidades — e compara com a soma dos
+previstos. Sem isso um serviço lançado em quatro apartamentos contaria quatro vezes na
+média e um lançado só no macro contaria uma. O avanço do andar segue esta ordem:
+
+1. se algum serviço do andar tem quantidade prevista, o andar mostra a **média**
+   desses serviços — quem não tem previsto fica de fora da conta;
+2. sem nenhum previsto, mas com atividade concluída, usa `concluídas ÷ total`;
+3. sem base nenhuma, mostra **"-"**, não 0%. Zero por cento diria que nada andou,
+   e não é verdade: só não há contra o que comparar.
+
+Por isso a porcentagem muda de duas formas ao longo do tempo: sobe quando entra
+lançamento (o numerador cresce) e **muda de patamar quando você cadastra ou corrige a
+quantidade prevista** (o denominador muda).
+
+Hoje a média entre serviços é simples: chapisco pesa igual a alvenaria. Quando a EAP trouxer
+o quantitativo por pavimento, o certo é trocar por **média ponderada** — o peso natural
+em obra é o homem-hora previsto de cada serviço (quantidade prevista × RUP de
+referência), que é o que aproxima o avanço físico do avanço de prazo.
+
 A ordem da pilha vem da coluna **nível** de cada local (Cadastros > Locais):
 `0` térreo, `1` primeiro pavimento, `-1` subsolo, `90` cobertura. Local sem nível
 (periferia, canteiro) fica fora da pilha, no grupo *Outros locais*.
+
+A torre e o nível valem pela coluna do cadastro; se ela estiver vazia, o app lê do nome
+do local ("2º pavimento - Torre BC"). A migração 007 preenche as colunas a partir do nome
+de uma vez, para o cadastro ficar coerente com a tela.
 
 ## Funciona sem internet
 
@@ -121,7 +217,7 @@ config.js       URL e chave publicável do Supabase (único arquivo a mudar de p
 app.js          regras, fila offline e acesso ao banco
 sw.js           abre o app sem internet
 manifest.json   instalação na tela inicial do celular
-migracoes/      004, 005 e 006 são deste módulo; 002 e 003 são da versão anterior
+migracoes/      004 a 008 são deste módulo; 002 e 003 são da versão anterior
 testes/         teste da interface e o Supabase falso que ele usa
 OPERACAO.md     o que fazer quando algo quebra, como desfazer e como fazer backup
 ```
