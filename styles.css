@@ -357,3 +357,63 @@ nav button.on svg{stroke-width:2.2}
   -webkit-appearance:none;appearance:none;width:auto;max-width:150px}
 .st-sel:disabled{opacity:.55}
 @media print{.st-sel{display:none}}
+
+/* ---------- linha do tempo das atividades (gantt) ----------
+   Cada linha tem tres partes: o rotulo (clicavel, abre quem trabalhou),
+   a faixa de dias com as barras do previsto e do realizado, e os numeros
+   de inicio, fim e duracao. No celular as tres partes empilham. */
+i.lg.st-prev{background:repeating-linear-gradient(45deg,var(--brand-soft),var(--brand-soft) 3px,#fff 3px,#fff 6px);
+  border:1px solid var(--line-2)}
+.gan{padding-top:14px}
+.gan>h3{margin-bottom:10px}
+.gan-eixo{display:flex;align-items:center;gap:10px;height:20px;margin-bottom:4px}
+.gan-eixo .gan-faixa{position:relative;height:18px;background:none;border:0}
+.gan-eixo i{position:absolute;top:0;font-size:10.5px;color:var(--muted);font-weight:650;
+  transform:translateX(-50%);white-space:nowrap}
+.gan-ln{display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  padding:9px 0;border-top:1px solid var(--line)}
+.gan-ln.on{background:var(--surface-2)}
+.gan-rot{flex:0 0 32%;max-width:32%;min-width:0;text-align:left;border:0;background:none;
+  padding:0 0 0 9px;border-left:4px solid var(--line-2)}
+.gan-ln.s-and>.gan-rot{border-left-color:var(--accent)}
+.gan-ln.s-par>.gan-rot{border-left-color:var(--warn)}
+.gan-ln.s-con>.gan-rot{border-left-color:var(--ok)}
+.gan-rot b{display:block;font-size:13px;font-weight:650;line-height:1.25}
+.gan-rot small{display:block;font-size:11.5px;color:var(--muted);margin-top:2px}
+.gan-faixa{position:relative;flex:1;min-width:120px;height:26px;border-radius:var(--r-sm);
+  background:var(--surface-2);border:1px solid var(--line)}
+.gan-faixa .gan-prev{position:absolute;top:3px;height:20px;border-radius:5px;
+  background:repeating-linear-gradient(45deg,var(--brand-soft),var(--brand-soft) 4px,#fff 4px,#fff 8px);
+  border:1px solid var(--line-2);min-width:3px}
+.gan-faixa .gan-real{position:absolute;top:8px;height:11px;border-radius:99px;
+  background:var(--line-2);min-width:4px;box-shadow:0 1px 2px rgba(20,25,30,.12)}
+.gan-real.s-and{background:var(--accent)}
+.gan-real.s-par{background:var(--warn)}
+.gan-real.s-con{background:var(--ok)}
+.gan-real.aberta{background-image:repeating-linear-gradient(115deg,rgba(255,255,255,.45) 0,
+  rgba(255,255,255,.45) 3px,transparent 3px,transparent 7px)}
+.gan-real u{position:absolute;top:-4px;width:2px;height:19px;background:#fff;opacity:.85;
+  border-radius:1px;text-decoration:none}
+.gan-hoje{position:absolute;top:-2px;width:0;height:22px;border-left:2px dashed var(--brand);
+  text-decoration:none}
+.gan-num{flex:0 0 100%;display:flex;flex-wrap:wrap;gap:3px 14px;font-size:12px;color:var(--ink-2);
+  font-variant-numeric:tabular-nums;padding-left:13px}
+.gan-num>b{font-weight:600;white-space:nowrap}
+.gan-num em{font-style:normal;color:var(--muted);font-size:10.5px;text-transform:uppercase;
+  letter-spacing:.05em;margin-right:5px;font-weight:650}
+.gan-aberto{color:var(--accent);font-weight:650}
+.gan-flag{background:var(--warn-soft);color:var(--warn);font-weight:650;font-size:11px;
+  padding:1px 8px;border-radius:99px}
+.gan-det{flex:0 0 100%;padding:4px 0 6px}
+.gan-det table{font-size:12.5px}
+.gan-det th,.gan-det td{padding:7px 9px}
+td.n.falta{color:var(--warn);font-weight:700}
+@media(min-width:860px){
+  .gan-num{flex:0 0 32%;max-width:32%;padding-left:0;font-size:11.5px}
+  .gan-faixa{flex:1 1 28%}
+}
+@media(max-width:620px){
+  .gan-rot{flex:0 0 100%;max-width:100%}
+  .gan-eixo .gan-rot{display:none}
+}
+@media print{.gan-det{display:block}.gan-ln{break-inside:avoid}}

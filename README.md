@@ -29,7 +29,7 @@ Obra Villa Ninita (Poço da Panela, Recife/PE — Rio Ave).
 | Lançar | Data (domingo bloqueado), local, serviço e quem executou. Modo **equipe** divide a quantidade total igualmente entre os selecionados; modo **individual** aceita a quantidade de cada um. "Equipe programada" traz quem foi programado para aquele dia |
 | Semana | Programação de segunda a sábado: serviço, local, equipe e meta por dia, com o realizado e a RUP do dia lado a lado |
 | Produção | Fechamento mensal: dias, horas, produção por colaborador e por serviço, RUP, valor a pagar, exportação em CSV e impressão |
-| Atividades | Cadastro e acompanhamento: início, fim previsto, fim real, status, duração, quanto já foi realizado, avanço contra o previsto, RUP e a lista dos lançamentos daquela atividade |
+| Atividades | Duas visões. **Cartões**: cadastro e acompanhamento, com início, fim previsto, fim real, status, duração, realizado, avanço, RUP e os lançamentos daquela atividade. **Linha do tempo**: as mesmas atividades em barras de dias, com o fechamento por colaborador do período |
 | Obra | Esquema vertical: cada torre como uma pilha de andares. Toque no andar para ver as atividades dali, com avanço, datas e lançamentos |
 | Cadastros | Colaboradores, serviços com preço por categoria, e locais (com o nível que ordena o esquema vertical) |
 
@@ -48,6 +48,34 @@ Ao salvar um lançamento, o banco faz três coisas sem ninguém pedir:
    lançamentos (primeiro e último dia apontado), ao lado das datas planejadas.
 
 Quem lança offline não perde nada: o vínculo é feito no banco, quando a fila sobe.
+
+## Linha do tempo (quando começou e quando terminou)
+
+Na aba **Atividades**, o botão **Linha do tempo** desenha cada atividade como uma barra
+na mesma escala de dias:
+
+- a **barra clara hachurada** é o previsto, do início ao fim previsto do cadastro;
+- a **barra cheia** é o realizado, do primeiro ao último dia lançado, pintada pelo status;
+- cada **risco branco** dentro dela é um dia com apontamento, e a linha tracejada é hoje;
+- ao lado vêm início, último lançamento, fim real (ou *em aberto*), duração em dias,
+  dias lançados, quanto foi feito e a RUP. Quando o fim previsto já passou e a atividade
+  continua aberta, aparece o aviso **fim previsto era dd/mm/aaaa**.
+
+Tocando no nome da atividade, abre **quem trabalhou nela**: o primeiro e o último dia de
+cada colaborador naquela atividade, dias, HH, quantidade, un/HH e valor.
+
+Embaixo vem o **fechamento por colaborador** do período escolhido: primeiro e último dia,
+dias com apontamento, presença (dias apontados sobre os dias úteis entre o primeiro e o
+último dia da pessoa, sem domingo), em quantas atividades esteve, HH, produção por serviço
+e valor. Os botões **CSV das atividades** e **CSV por colaborador** exportam as duas
+tabelas; **Imprimir** gera a folha para cobrar em obra.
+
+O período (De / Até) só limita os lançamentos que entram no fechamento e nos riscos de
+cada dia; as datas de cadastro da atividade continuam aparecendo como estão.
+
+Nada disso mexeu no banco: o início e o fim já vinham da view `vw_prod_atividades`
+(datas do cadastro mais o primeiro e o último dia apontado) e o detalhe por pessoa vem
+de `vw_prod_valores`, dia a dia.
 
 ## Status da atividade
 

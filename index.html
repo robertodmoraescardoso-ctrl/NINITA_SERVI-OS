@@ -203,6 +203,10 @@
   <!-- ---------- ATIVIDADES ---------- -->
   <section class="view" id="view-atividades">
     <div class="view-head"><h2>Atividades</h2><p>Cadastro e acompanhamento</p></div>
+    <div class="seg" id="a-visao" style="margin-bottom:12px">
+      <button data-visao="cartoes" class="on">Cartões</button>
+      <button data-visao="linha">Linha do tempo</button>
+    </div>
     <div class="btn-row" style="margin-bottom:12px">
       <button class="btn sm eng-only" id="a-nova">Nova atividade</button>
       <select id="a-filtro" style="padding:9px 11px;border:1px solid var(--line-2);border-radius:8px">
@@ -240,6 +244,42 @@
       </div>
     </div>
     <div class="acts" id="a-lista"></div>
+
+    <!-- linha do tempo: inicio e fim de cada atividade e fechamento por colaborador -->
+    <div class="card hide" id="l-filtro">
+      <div class="grid g2">
+        <div class="fld"><label>De</label><input type="date" id="l-de"></div>
+        <div class="fld"><label>Até</label><input type="date" id="l-ate"></div>
+      </div>
+      <div class="btn-row" style="margin-top:12px">
+        <button class="btn sec sm" id="l-mes">Mês atual</button>
+        <button class="btn sec sm" id="l-60">Últimos 60 dias</button>
+        <button class="btn sec sm" id="l-tudo">Toda a obra</button>
+        <button class="btn sec sm" id="l-csv">CSV das atividades</button>
+        <button class="btn sec sm" id="l-csv-colab">CSV por colaborador</button>
+        <button class="btn sec sm" id="l-imprimir">Imprimir</button>
+      </div>
+      <div class="hint" style="margin-top:9px;font-size:12.5px;color:var(--muted)">
+        A barra clara é o previsto (início e fim previstos da atividade). A barra cheia é o
+        realizado, do primeiro ao último dia lançado, e cada risco dentro dela é um dia com
+        apontamento. O período só limita os lançamentos que entram no fechamento.</div>
+      <div class="legenda" id="l-legenda">
+        <span><i class="lg st-and"></i>Em andamento</span>
+        <span><i class="lg st-par"></i>Paralisada</span>
+        <span><i class="lg st-con"></i>Concluída</span>
+        <span><i class="lg st-nao"></i>Não iniciada</span>
+        <span><i class="lg st-prev"></i>Previsto</span>
+      </div>
+    </div>
+    <div class="kpis hide" id="l-kpis"></div>
+    <div id="l-gantt" class="hide"></div>
+    <div class="card hide" id="l-box-colab">
+      <h3>Fechamento por colaborador</h3>
+      <div id="l-colab"></div>
+      <div class="hint" style="margin-top:9px;font-size:12px;color:var(--muted)">
+        Presença = dias com apontamento dividido pelos dias úteis entre o primeiro e o último
+        dia em que o colaborador apareceu nos lançamentos do período (domingo não conta).</div>
+    </div>
   </section>
 
   <!-- ---------- OBRA: esquema vertical ---------- -->
